@@ -92,6 +92,13 @@ const cabeca = `<head>
 <link rel="icon" href="icone-192.png">
 <link rel="manifest" href="manifest.webmanifest">
 <style>
+#bloqueio { position: fixed; inset: 0; z-index: 150; display: grid; place-items: center; padding: 20px; overflow: auto; background: var(--fundo); }
+#bloqueio form { width: 100%; max-width: 360px; }
+#bloqueio img { align-self: center; border-radius: 18px; }
+#bloqueio h1 { text-align: center; font-size: 22px; }
+#convite { position: fixed; inset: 0; z-index: 120; display: grid; place-items: center; padding: 20px; overflow: auto; background: rgba(0, 0, 0, .55); }
+#convite .carta { width: 100%; max-width: 360px; display: flex; flex-direction: column; gap: 10px; text-align: center; }
+#convite h1 { font-size: 20px; }
 #login { position: fixed; inset: 0; z-index: 100; display: grid; place-items: center; padding: 20px; background: var(--fundo); }
 #login form { width: 100%; max-width: 360px; }
 #login img { align-self: center; border-radius: 18px; }

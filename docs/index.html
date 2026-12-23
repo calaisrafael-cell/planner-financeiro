@@ -13,6 +13,13 @@
 <link rel="icon" href="icone-192.png">
 <link rel="manifest" href="manifest.webmanifest">
 <style>
+#bloqueio { position: fixed; inset: 0; z-index: 150; display: grid; place-items: center; padding: 20px; overflow: auto; background: var(--fundo); }
+#bloqueio form { width: 100%; max-width: 360px; }
+#bloqueio img { align-self: center; border-radius: 18px; }
+#bloqueio h1 { text-align: center; font-size: 22px; }
+#convite { position: fixed; inset: 0; z-index: 120; display: grid; place-items: center; padding: 20px; overflow: auto; background: rgba(0, 0, 0, .55); }
+#convite .carta { width: 100%; max-width: 360px; display: flex; flex-direction: column; gap: 10px; text-align: center; }
+#convite h1 { font-size: 20px; }
 #login { position: fixed; inset: 0; z-index: 100; display: grid; place-items: center; padding: 20px; background: var(--fundo); }
 #login form { width: 100%; max-width: 360px; }
 #login img { align-self: center; border-radius: 18px; }
@@ -1250,9 +1257,14 @@ if (typeof module !== 'undefined') {
       pedir('/auth/v1/token?grant_type=password', { method: 'POST', body: JSON.stringify({ email: form.email.value.trim(), password: form.senha.value }) })
         .then(function (r) {
           receber(r);
+          var email = form.email.value.trim();
+          if ((ler_('planner-email') || '').toLowerCase() !== email.toLowerCase()) por_('planner-bio', null);
+          por_('planner-email', email);
+          por_('planner-ultimo', String(Date.now()));
           abertura();
           caixa.remove();
           if (aoEntrar) aoEntrar();
+          setTimeout(oferecerBiometria, 2300);
         })
         .catch(function (x) {
           erro.textContent = x.status === 400 ? 'E-mail ou senha incorretos.' : x.message;
@@ -1261,19 +1273,160 @@ if (typeof module !== 'undefined') {
     };
   }
 
+  /* Bloqueio por falta de uso. Ele protege a tela do aparelho; os dados continuam protegidos pelo login. */
+  var LIMITE = 5 * 60 * 1000;
+  var aoLiberar = null;
+
+  function ler_(chave) { try { return localStorage.getItem(chave); } catch (e) { return null; } }
+  function por_(chave, valor) {
+    try { if (valor === null) localStorage.removeItem(chave); else localStorage.setItem(chave, valor); } catch (e) { return; }
+  }
+  function usar() { if (sessao && !document.getElementById('bloqueio') && !expirou()) por_('planner-ultimo', String(Date.now())); }
+  function expirou() { return Date.now() - Number(ler_('planner-ultimo') || 0) > LIMITE; }
+
+  function aleatorio(n) { return crypto.getRandomValues(new Uint8Array(n)); }
+  function paraTexto(bytes) { return btoa(String.fromCharCode.apply(null, new Uint8Array(bytes))); }
+  function paraBytes(texto) { return Uint8Array.from(atob(texto), function (c) { return c.charCodeAt(0); }); }
+  var temBiometria = !!(window.PublicKeyCredential && navigator.credentials);
+
+  /* A chave fica no próprio aparelho: o Face ID só confirma que é o dono. */
+  function ativarBiometria() {
+    var email = ler_('planner-email') || 'MyFinance';
+    return navigator.credentials.create({ publicKey: {
+      challenge: aleatorio(32),
+      rp: { name: 'MyFinance' },
+      user: { id: aleatorio(16), name: email, displayName: email },
+      pubKeyCredParams: [{ type: 'public-key', alg: -7 }, { type: 'public-key', alg: -257 }],
+      authenticatorSelection: { authenticatorAttachment: 'platform', userVerification: 'required', residentKey: 'preferred' },
+      timeout: 60000
+    } }).then(function (c) { por_('planner-bio', paraTexto(c.rawId)); });
+  }
+
+  function pedirBiometria() {
+    return navigator.credentials.get({ publicKey: {
+      challenge: aleatorio(32),
+      allowCredentials: [{ type: 'public-key', id: paraBytes(ler_('planner-bio')), transports: ['internal'] }],
+      userVerification: 'required',
+      timeout: 60000
+    } });
+  }
+
+  var CAMINHO = 'Toque no ícone de pessoas, no topo da tela (no computador, "Pessoas" no menu lateral), e depois em "Ativar Face ID neste aparelho", no fim da página.';
+
+  /* Pergunta uma única vez por conta neste aparelho, logo depois de entrar com a senha. */
+  function oferecerBiometria() {
+    var email = (ler_('planner-email') || '').toLowerCase();
+    if (!temBiometria || !PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable) return;
+    if (ler_('planner-bio') || ler_('planner-bio-perguntado') === email) return;
+    PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable().then(function (tem) {
+      if (!tem || !sessao || document.getElementById('convite')) return;
+      por_('planner-bio-perguntado', email);
+      var tela = document.createElement('div');
+      tela.id = 'convite';
+      var mostrar = function (titulo, texto, botoes) {
+        tela.innerHTML = '<div class="carta" role="dialog" aria-modal="true"><h1>' + titulo + '</h1><p>' + texto + '</p><p class="erro" role="alert"></p>' + botoes + '</div>';
+      };
+      var comoAtivar = function (titulo) {
+        mostrar(titulo, CAMINHO, '<button type="button" class="btn forte" data-ok>Entendi</button>');
+        tela.querySelector('[data-ok]').onclick = function () { tela.remove(); };
+      };
+      mostrar('Ativar Face ID neste aparelho?', 'Depois de 5 minutos sem uso, você poderá entrar sem digitar a senha.',
+        '<button type="button" class="btn forte" data-sim>Ativar</button><button type="button" class="btn" data-nao>Agora não</button>');
+      tela.querySelector('[data-sim]').onclick = function () {
+        ativarBiometria().then(function () {
+          mostrar('Face ID ativado', 'Para desativar, use a mesma tela de pessoas.', '<button type="button" class="btn forte" data-ok>Continuar</button>');
+          tela.querySelector('[data-ok]').onclick = function () { tela.remove(); };
+        }, function () { comoAtivar('O Face ID não foi ativado'); });
+      };
+      tela.querySelector('[data-nao]').onclick = function () { comoAtivar('Para ativar depois'); };
+      document.body.appendChild(tela);
+    });
+  }
+
+  function liberar() {
+    var tela = document.getElementById('bloqueio');
+    if (!tela) return;
+    tela.remove();
+    Array.prototype.forEach.call(document.body.children, function (x) { x.inert = false; });
+    por_('planner-ultimo', String(Date.now()));
+    var depois = aoLiberar;
+    aoLiberar = null;
+    if (depois) depois();
+  }
+
+  function bloquear(depois) {
+    if (document.getElementById('bloqueio')) return;
+    aoLiberar = depois || null;
+    var bio = temBiometria && ler_('planner-bio');
+    var tela = document.createElement('div');
+    tela.id = 'bloqueio';
+    tela.innerHTML = '<form class="carta"><img src="icone-192.png" alt="" width="72" height="72"><h1>Bloqueado</h1>' +
+      (bio ? '<button type="button" class="btn forte" data-bio>Entrar com Face ID</button>' : '') +
+      '<label class="campo">E-mail<input type="email" name="email" autocomplete="username" required></label>' +
+      '<label class="campo">Senha<input type="password" name="senha" autocomplete="current-password" required></label>' +
+      '<p class="erro" role="alert"></p><button type="submit" class="btn' + (bio ? '' : ' forte') + '">Entrar com senha</button>' +
+      '<button type="button" class="btn" data-sair>Sair da conta</button></form>';
+    Array.prototype.forEach.call(document.body.children, function (x) { x.inert = true; });
+    document.body.appendChild(tela);
+    var form = tela.querySelector('form'), erro = tela.querySelector('.erro'), botao = form.querySelector('[type=submit]');
+    var anterior = ler_('planner-email');
+    form.email.value = anterior || '';
+    if (bio) form.querySelector('[data-bio]').onclick = function () {
+      erro.textContent = '';
+      pedirBiometria().then(liberar, function () { erro.textContent = 'Não foi possível confirmar. Tente de novo ou use a senha.'; });
+    };
+    form.querySelector('[data-sair]').onclick = function () { window.Transporte.sair(); };
+    form.onsubmit = function (e) {
+      e.preventDefault();
+      erro.textContent = '';
+      botao.disabled = true;
+      var email = form.email.value.trim();
+      pedir('/auth/v1/token?grant_type=password', { method: 'POST', body: JSON.stringify({ email: email, password: form.senha.value }) })
+        .then(function (r) {
+          receber(r);
+          var outraConta = anterior && anterior.toLowerCase() !== email.toLowerCase();
+          por_('planner-email', email);
+          if (!outraConta) { liberar(); return oferecerBiometria(); }
+          por_('planner-bio', null);
+          por_('planner-ultimo', String(Date.now()));
+          location.reload();
+        })
+        .catch(function (x) {
+          erro.textContent = x.status === 400 ? 'E-mail ou senha incorretos.' : x.message;
+          botao.disabled = false;
+        });
+    };
+  }
+
+  function conferir() {
+    if (sessao && !document.getElementById('login') && expirou()) bloquear();
+  }
+
   window.Transporte = {
+    temBiometria: temBiometria,
+    biometriaAtiva: function () { return !!ler_('planner-bio'); },
+    alternarBiometria: function () {
+      if (ler_('planner-bio')) { por_('planner-bio', null); return Promise.resolve(false); }
+      return ativarBiometria().then(function () { return true; });
+    },
     api: api,
     escolher: function (id) {
       return token().then(function (tk) { return rpc('escolher_pessoa', { p: id }, tk); });
     },
     iniciar: function (carregar) {
       aoEntrar = carregar;
-      if (sessao && cfg.url) { abertura(); carregar(); }
-      else telaLogin();
+      var entrar = function () { abertura(); carregar(); };
+      if (!sessao || !cfg.url) telaLogin();
+      else if (expirou()) bloquear(entrar);
+      else entrar();
+      ['pointerdown', 'keydown'].forEach(function (t) { document.addEventListener(t, function () { conferir(); usar(); }, true); });
+      document.addEventListener('visibilitychange', function () { if (!document.hidden) conferir(); });
+      setInterval(conferir, 15000);
     },
     sair: function () {
       var antigo = sessao && sessao.token;
       guardar(null);
+      ['planner-bio', 'planner-email', 'planner-ultimo'].forEach(function (k) { por_(k, null); });
       var recarregar = function () { location.reload(); };
       if (antigo) pedir('/auth/v1/logout?scope=local', { method: 'POST' }, antigo).then(recarregar, recarregar);
       else recarregar();
@@ -2161,7 +2314,9 @@ if (typeof module !== 'undefined') {
         '<button class="btn" data-acao="ativar" data-id="' + p.id + '">' + (p.ativo ? 'Desativar' : 'Reativar') + '</button>' +
         (estado.vinculadas.indexOf(p.id) >= 0 ? '' : '<button class="btn perigo" data-acao="excluirPessoa" data-id="' + p.id + '">' + icone('lixo') + 'Excluir</button>') + '</div>');
     }).join('');
-    var sair = window.Transporte ? '<div><button class="btn" data-acao="sair">Sair da conta neste aparelho</button></div>' : '';
+    var sair = window.Transporte ? '<div class="acoes">' +
+      (window.Transporte.temBiometria ? '<button class="btn" data-acao="biometria">' + (window.Transporte.biometriaAtiva() ? 'Desativar Face ID neste aparelho' : 'Ativar Face ID neste aparelho') + '</button>' : '') +
+      '<button class="btn" data-acao="sair">Sair da conta neste aparelho</button></div><p class="nota">O app pede Face ID ou senha depois de 5 minutos sem uso.</p>' : '';
     return '<div>' + novo + '</div><div class="grade duas">' + cartas + '</div>' + sair;
   }
 
@@ -2242,6 +2397,12 @@ if (typeof module !== 'undefined') {
     comPlanos: function () { estado.comPlanos = !estado.comPlanos; desenhar(); },
     fechar: fechar,
     sair: function () { window.Transporte.sair(); },
+    biometria: function () {
+      window.Transporte.alternarBiometria().then(function (ativa) {
+        desenhar();
+        avisar(ativa ? 'Face ID ativado' : 'Face ID desativado');
+      }, function () { avisar('Não foi possível ativar o Face ID.'); });
+    },
     tema: function () {
       var novo = document.documentElement.dataset.tema === 'escuro' ? 'claro' : 'escuro';
       try { localStorage.setItem(CHAVE_TEMA, novo); } catch (e) { avisar('Este aparelho não vai lembrar a escolha.'); }

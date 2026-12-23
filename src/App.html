@@ -876,7 +876,9 @@
         '<button class="btn" data-acao="ativar" data-id="' + p.id + '">' + (p.ativo ? 'Desativar' : 'Reativar') + '</button>' +
         (estado.vinculadas.indexOf(p.id) >= 0 ? '' : '<button class="btn perigo" data-acao="excluirPessoa" data-id="' + p.id + '">' + icone('lixo') + 'Excluir</button>') + '</div>');
     }).join('');
-    var sair = window.Transporte ? '<div><button class="btn" data-acao="sair">Sair da conta neste aparelho</button></div>' : '';
+    var sair = window.Transporte ? '<div class="acoes">' +
+      (window.Transporte.temBiometria ? '<button class="btn" data-acao="biometria">' + (window.Transporte.biometriaAtiva() ? 'Desativar Face ID neste aparelho' : 'Ativar Face ID neste aparelho') + '</button>' : '') +
+      '<button class="btn" data-acao="sair">Sair da conta neste aparelho</button></div><p class="nota">O app pede Face ID ou senha depois de 5 minutos sem uso.</p>' : '';
     return '<div>' + novo + '</div><div class="grade duas">' + cartas + '</div>' + sair;
   }
 
@@ -957,6 +959,12 @@
     comPlanos: function () { estado.comPlanos = !estado.comPlanos; desenhar(); },
     fechar: fechar,
     sair: function () { window.Transporte.sair(); },
+    biometria: function () {
+      window.Transporte.alternarBiometria().then(function (ativa) {
+        desenhar();
+        avisar(ativa ? 'Face ID ativado' : 'Face ID desativado');
+      }, function () { avisar('Não foi possível ativar o Face ID.'); });
+    },
     tema: function () {
       var novo = document.documentElement.dataset.tema === 'escuro' ? 'claro' : 'escuro';
       try { localStorage.setItem(CHAVE_TEMA, novo); } catch (e) { avisar('Este aparelho não vai lembrar a escolha.'); }
