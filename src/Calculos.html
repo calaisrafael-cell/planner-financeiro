@@ -1,0 +1,239 @@
+<script>
+var Calc = (function () {
+  function soma(lista) { return lista.reduce(function (a, b) { return a + b; }, 0); }
+
+  function somarMeses(mes, n) {
+    var p = mes.split('-');
+    var t = Number(p[0]) * 12 + Number(p[1]) - 1 + n;
+    return Math.floor(t / 12) + '-' + ('0' + ((t % 12) + 1)).slice(-2);
+  }
+
+  function mesesEntre(de, ate) {
+    var a = de.split('-'), b = ate.split('-');
+    return (Number(b[0]) - Number(a[0])) * 12 + Number(b[1]) - Number(a[1]);
+  }
+
+  /* Ganho do mês; sem registro, o último anterior. Se só houver registro posterior, usa o primeiro. */
+  function rendaRef(dados, pessoaId, mes) {
+    var antes = null, depois = null;
+    dados.rendas.forEach(function (r) {
+      if (r.pessoaId !== pessoaId) return;
+      if (r.mes <= mes) { if (!antes || r.mes > antes.mes) antes = r; }
+      else if (!depois || r.mes < depois.mes) depois = r;
+    });
+    return antes || depois;
+  }
+
+  function rendaNoMes(dados, pessoaId, mes) {
+    var r = rendaRef(dados, pessoaId, mes);
+    return r ? r.valor : 0;
+  }
+
+  function ratear(total, pesos) {
+    var base = soma(pesos);
+    if (!base) { pesos = pesos.map(function () { return 1; }); base = pesos.length; }
+    var exatos = pesos.map(function (p) { return total * p / base; });
+    var partes = exatos.map(Math.floor);
+    var sobra = total - soma(partes);
+    exatos.map(function (v, i) { return { i: i, resto: v - partes[i] }; })
+      .sort(function (a, b) { return b.resto - a.resto || a.i - b.i; })
+      .slice(0, sobra)
+      .forEach(function (x) { partes[x.i] += 1; });
+    return partes;
+  }
+
+  function dividir(dados, total, participantes, divisao, mes) {
+    var rendas = participantes.map(function (id) { return rendaNoMes(dados, id, mes); });
+    var pesos = divisao === 'igual' ? participantes.map(function () { return 1; }) : rendas;
+    var partes = ratear(total, pesos);
+    var mapa = {};
+    participantes.forEach(function (id, i) { mapa[id] = partes[i]; });
+    return {
+      partes: mapa,
+      semRenda: divisao !== 'igual' && rendas.some(function (r) { return !r; })
+    };
+  }
+
+  function analisarDespesa(dados, d) {
+    var participantes = d.tipo === 'conjunta' ? d.participantes : [d.pessoaId];
+    var rateio = d.tipo === 'conjunta' && d.divisao === 'manual'
+      ? { partes: d.partes, semRenda: false }
+      : dividir(dados, d.valor, participantes, d.tipo === 'conjunta' ? d.divisao : 'igual', d.mes);
+    var reembolso = d.acerto === 'reembolso';
+    var pago = {};
+    dados.pagamentos.forEach(function (p) {
+      if (p.despesaId === d.id) pago[p.pessoaId] = (pago[p.pessoaId] || 0) + p.valor;
+    });
+    var ids = participantes.slice();
+    Object.keys(pago).forEach(function (id) { if (ids.indexOf(id) < 0) ids.push(id); });
+    var porPessoa = {};
+    ids.forEach(function (id) {
+      var parte = rateio.partes[id] || 0;
+      var coberto = reembolso && id === d.pagadorId ? parte : 0;
+      var quitado = coberto + (pago[id] || 0);
+      porPessoa[id] = { parte: parte, pago: quitado, falta: Math.max(0, parte - quitado) };
+    });
+    var falta = soma(ids.map(function (id) { return porPessoa[id].falta; }));
+    var pagoTotal = soma(ids.map(function (id) { return porPessoa[id].pago; }));
+    return {
+      despesa: d, porPessoa: porPessoa, falta: falta, pago: Math.max(0, d.valor - falta),
+      status: falta === 0 ? 'pago' : (pagoTotal > 0 ? 'parcial' : 'aberto'), semRenda: rateio.semRenda
+    };
+  }
+
+  function doMes(dados, mes, pessoaId) {
+    var itens = dados.despesas.filter(function (d) { return d.mes === mes; })
+      .map(function (d) { return analisarDespesa(dados, d); })
+      .filter(function (a) { return !pessoaId || a.porPessoa[pessoaId]; });
+    itens.sort(function (a, b) {
+      return (a.despesa.vencimento || '9999').localeCompare(b.despesa.vencimento || '9999') ||
+        a.despesa.descricao.localeCompare(b.despesa.descricao);
+    });
+    var campo = function (a, nome) { return a.porPessoa[pessoaId][nome]; };
+    return {
+      itens: itens,
+      total: soma(itens.map(function (a) { return pessoaId ? campo(a, 'parte') : a.despesa.valor; })),
+      falta: soma(itens.map(function (a) { return pessoaId ? campo(a, 'falta') : a.falta; })),
+      pago: soma(itens.map(function (a) { return pessoaId ? campo(a, 'parte') - campo(a, 'falta') : a.pago; }))
+    };
+  }
+
+  function rendaTotal(dados, mes, pessoaId) {
+    return soma(dados.pessoas.filter(function (p) { return pessoaId ? p.id === pessoaId : p.ativo; })
+      .map(function (p) { return rendaNoMes(dados, p.id, mes); }));
+  }
+
+  function porCategoria(dados, mes, pessoaId) {
+    var mapa = {};
+    doMes(dados, mes, pessoaId).itens.forEach(function (a) {
+      var v = pessoaId ? a.porPessoa[pessoaId].parte : a.despesa.valor;
+      mapa[a.despesa.categoria] = (mapa[a.despesa.categoria] || 0) + v;
+    });
+    return Object.keys(mapa).map(function (k) { return { nome: k, valor: mapa[k] }; })
+      .sort(function (a, b) { return b.valor - a.valor; });
+  }
+
+  function analisarPlano(dados, plano, mesAtual) {
+    var total = soma(plano.itens.map(function (i) { return i.valor; }));
+    var rateio = { partes: {}, semRenda: false };
+    plano.participantes.forEach(function (id) { rateio.partes[id] = 0; });
+    plano.itens.forEach(function (item) {
+      var como = !item.divisao || item.divisao === 'padrao' ? plano.divisao : item.divisao;
+      var partes;
+      if (como === 'manual' && item.divisao === 'manual') partes = item.partes;
+      else if (como === 'manual') {
+        var lista = ratear(item.valor, plano.participantes.map(function (id) { return plano.percentuais[id] || 0; }));
+        partes = {};
+        plano.participantes.forEach(function (id, i) { partes[id] = lista[i]; });
+      } else {
+        var r = dividir(dados, item.valor, plano.participantes, como, mesAtual);
+        partes = r.partes;
+        rateio.semRenda = rateio.semRenda || r.semRenda;
+      }
+      plano.participantes.forEach(function (id) { rateio.partes[id] += partes[id] || 0; });
+    });
+    var duracao = Math.max(1, mesesEntre(plano.mesInicio, plano.mesAlvo));
+    var inicio = mesAtual > plano.mesInicio ? mesAtual : plano.mesInicio;
+    var decorridos = Math.min(duracao, Math.max(0, mesesEntre(plano.mesInicio, mesAtual)));
+    var aportes = dados.aportes.filter(function (a) { return a.planoId === plano.id; });
+    var porPessoa = {};
+    plano.participantes.forEach(function (id) {
+      var meus = aportes.filter(function (a) { return a.pessoaId === id; });
+      var guardado = soma(meus.map(function (a) { return a.valor; }));
+      var parte = rateio.partes[id];
+      var falta = Math.max(0, parte - guardado);
+      var jaNesteMes = meus.some(function (a) { return a.mes === inicio; });
+      var restantes = Math.max(1, mesesEntre(inicio, plano.mesAlvo) - (jaNesteMes ? 1 : 0));
+      var esperado = Math.floor(parte * decorridos / duracao);
+      porPessoa[id] = {
+        parte: parte, guardado: guardado, falta: falta, restantes: restantes,
+        porMes: Math.ceil(falta / restantes), atraso: Math.max(0, esperado - guardado)
+      };
+    });
+    var guardadoTotal = soma(aportes.map(function (a) { return a.valor; }));
+    return {
+      plano: plano, total: total, guardado: guardadoTotal, falta: Math.max(0, total - guardadoTotal),
+      porMes: soma(plano.participantes.map(function (id) { return porPessoa[id].porMes; })),
+      porPessoa: porPessoa, semRenda: rateio.semRenda, duracao: duracao, aportes: aportes
+    };
+  }
+
+  function dicas(dados, mes, pessoaId, mesAtual, hoje, dinheiro, rotuloMes) {
+    var lista = [];
+    var dica = function (nivel, titulo, detalhe) { lista.push({ nivel: nivel, titulo: titulo, detalhe: detalhe }); };
+    var resumo = doMes(dados, mes, pessoaId);
+    var renda = rendaTotal(dados, mes, pessoaId);
+    var pct = function (v) { return Math.round(v * 100) + '%'; };
+
+    if (!renda) {
+      dica('aviso', 'Cadastre o ganho mensal', 'Sem o ganho líquido não dá para dividir proporcionalmente nem medir o comprometimento.');
+    } else if (resumo.total) {
+      var uso = resumo.total / renda;
+      if (uso > 1) dica('critico', 'Os gastos passaram dos ganhos', 'Faltam ' + dinheiro(resumo.total - renda) + ' para cobrir o mês. Veja o que pode ser adiado ou cortado.');
+      else if (uso > 0.8) dica('serio', 'Orçamento muito apertado', pct(uso) + ' do ganho já está comprometido. Evite novas parcelas neste mês.');
+      else if (uso > 0.6) dica('aviso', 'Atenção ao nível de gastos', pct(uso) + ' do ganho comprometido. Sobram ' + dinheiro(renda - resumo.total) + '.');
+      else dica('bom', 'Gastos sob controle', pct(uso) + ' do ganho comprometido. Sobram ' + dinheiro(renda - resumo.total) + ' para guardar.');
+    }
+
+    var vencidas = resumo.itens.filter(function (a) {
+      var falta = pessoaId ? a.porPessoa[pessoaId].falta : a.falta;
+      return falta > 0 && a.despesa.vencimento && a.despesa.vencimento < hoje;
+    });
+    if (vencidas.length) {
+      dica('critico', vencidas.length === 1 ? '1 conta vencida em aberto' : vencidas.length + ' contas vencidas em aberto',
+        vencidas.slice(0, 3).map(function (a) { return a.despesa.descricao; }).join(', '));
+    }
+
+    var atuais = porCategoria(dados, mes, pessoaId);
+    var passados = [1, 2, 3].map(function (n) { return porCategoria(dados, somarMeses(mes, -n), pessoaId); })
+      .filter(function (l) { return l.length; });
+    if (passados.length) {
+      atuais.forEach(function (c) {
+        var media = soma(passados.map(function (l) {
+          var x = l.filter(function (i) { return i.nome === c.nome; })[0];
+          return x ? x.valor : 0;
+        })) / passados.length;
+        if (media > 0 && c.valor > media * 1.25 && c.valor - media > 5000) {
+          dica('aviso', c.nome + ' subiu ' + pct(c.valor / media - 1),
+            dinheiro(c.valor) + ' neste mês contra média de ' + dinheiro(Math.round(media)) + ' nos meses anteriores.');
+        }
+      });
+    }
+    if (atuais.length > 1 && atuais[0].valor > resumo.total * 0.35) {
+      dica('info', atuais[0].nome + ' é o maior peso',
+        pct(atuais[0].valor / resumo.total) + ' do total. Reduzir 10% nessa categoria libera ' + dinheiro(Math.round(atuais[0].valor / 10)) + ' por mês.');
+    }
+
+    var planos = dados.planos.filter(function (p) {
+      return p.mesAlvo > mesAtual && (!pessoaId || p.participantes.indexOf(pessoaId) >= 0);
+    }).map(function (p) { return analisarPlano(dados, p, mesAtual); });
+    var reserva = 0;
+    planos.forEach(function (p) {
+      var ids = pessoaId ? [pessoaId] : p.plano.participantes;
+      reserva += soma(ids.map(function (id) { return p.porPessoa[id].porMes; }));
+      var atraso = soma(ids.map(function (id) { return p.porPessoa[id].atraso; }));
+      if (atraso > 0) dica('aviso', 'Plano atrasado: ' + p.plano.nome, 'Faltam ' + dinheiro(atraso) + ' para voltar ao ritmo previsto.');
+    });
+    if (renda && reserva && reserva > renda - resumo.total) {
+      dica('serio', 'Os planos não cabem na sobra', 'Os planos pedem ' + dinheiro(reserva) + ' por mês e a sobra é de ' +
+        dinheiro(Math.max(0, renda - resumo.total)) + '. Considere adiar a data ou rever os itens.');
+    }
+
+    for (var i = 1; i <= 6; i++) {
+      var futuro = somarMeses(mes, i);
+      var r = rendaTotal(dados, futuro, pessoaId);
+      if (r && doMes(dados, futuro, pessoaId).total > r) {
+        dica('serio', 'Previsão acima do ganho em ' + rotuloMes(futuro), 'Os gastos já lançados superam o ganho previsto.');
+        break;
+      }
+    }
+    return lista;
+  }
+
+  return {
+    soma: soma, somarMeses: somarMeses, mesesEntre: mesesEntre, rendaRef: rendaRef, rendaNoMes: rendaNoMes, rendaTotal: rendaTotal,
+    ratear: ratear, dividir: dividir, analisarDespesa: analisarDespesa, doMes: doMes,
+    porCategoria: porCategoria, analisarPlano: analisarPlano, dicas: dicas
+  };
+})();
+</script>

@@ -1,0 +1,9 @@
+dados/
+*.db
+node_modules/
+.clasp.json
+.clasprc.json
+.claude/
+design/
+*.sql
+!supabase/esquema.sql

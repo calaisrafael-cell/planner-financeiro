@@ -1,0 +1,137 @@
+<style>
+.seletor { position: relative; min-width: 0; font-weight: 400; }
+.gatilho { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 48px; padding: 8px 12px; border-radius: 12px; border: 1px solid var(--borda); background: var(--carta2); text-align: left; font-size: 16px; }
+.gatilho .texto { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.gatilho[aria-expanded="true"] { border-color: var(--marca); box-shadow: 0 0 0 3px var(--marca-leve); }
+.painel { margin-top: 6px; padding: 8px; border-radius: 16px; border: 1px solid var(--borda); background: var(--carta); box-shadow: 0 12px 30px rgba(20,22,31,.12); font-size: 14px; }
+.caixas { display: grid; grid-template-columns: repeat(auto-fill, minmax(92px, 1fr)); gap: 6px; }
+.caixa { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; min-height: 48px; padding: 8px 4px; border-radius: 12px; border: 1px solid var(--borda); background: var(--carta2); font-weight: 600; font-size: 13px; line-height: 1.2; text-align: center; }
+.caixa[aria-pressed="true"] { background: var(--marca); border-color: var(--marca); color: var(--marca-texto); }
+.cal-topo { display: flex; align-items: center; justify-content: space-between; margin-bottom: 6px; font-weight: 700; }
+.cal-topo button { width: 44px; height: 44px; border: 0; border-radius: 12px; background: var(--carta2); display: grid; place-items: center; }
+.dias { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 2px; text-align: center; }
+.dias small { color: var(--suave); font-weight: 700; padding: 4px 0; }
+.dias button { min-height: 40px; border: 0; border-radius: 12px; background: none; font-weight: 600; padding: 0; }
+.dias button.atual { box-shadow: inset 0 0 0 2px var(--marca); }
+.dias button[aria-pressed="true"] { background: var(--marca); color: var(--marca-texto); }
+.meses { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
+.cal-rodape { display: flex; justify-content: space-between; gap: 8px; margin-top: 8px; }
+.cal-rodape button { border: 0; background: none; color: var(--marca); font-weight: 700; min-height: 40px; padding: 0 8px; }
+.topo .seletor .painel { position: absolute; top: 100%; z-index: 30; width: min(300px, 90vw); }
+</style>
+<script>
+var Seletores = (function () {
+  var MESES = ['Janeiro', 'Fevereiro', 'Março', 'Abril', 'Maio', 'Junho', 'Julho', 'Agosto', 'Setembro', 'Outubro', 'Novembro', 'Dezembro'];
+  var SEMANA = ['D', 'S', 'T', 'Q', 'Q', 'S', 'S'];
+  var SETA = {
+    baixo: '<path d="M5 9l7 7 7-7"/>', esquerda: '<path d="M15 5l-7 7 7 7"/>', direita: '<path d="M9 5l7 7-7 7"/>',
+    calendario: '<rect x="3" y="5" width="18" height="16" rx="3"/><path d="M3 10h18M8 3v4M16 3v4"/>'
+  };
+  var listas = {};
+
+  function icone(n) { return '<svg class="ic" viewBox="0 0 24 24" aria-hidden="true">' + SETA[n] + '</svg>'; }
+  function dois(n) { return ('0' + n).slice(-2); }
+  function hoje() {
+    var d = new Date();
+    return d.getFullYear() + '-' + dois(d.getMonth() + 1) + '-' + dois(d.getDate());
+  }
+  function rotulo(tipo, nome, valor) {
+    if (tipo === 'lista') {
+      var achado = listas[nome].filter(function (o) { return o.v === valor; })[0];
+      return achado ? achado.r : 'Selecionar';
+    }
+    if (!valor) return 'Sem data';
+    var p = valor.split('-');
+    return tipo === 'mes' ? MESES[Number(p[1]) - 1] + ' ' + p[0] : p[2] + '/' + p[1] + '/' + p[0];
+  }
+
+  function montar(tipo, nome, valor, extra) {
+    return '<div class="seletor" data-tipo="' + tipo + '" data-nome="' + nome + '"><input type="hidden" name="' + nome + '" value="' + valor + '">' +
+      '<button type="button" class="gatilho" data-sel="abrir" aria-expanded="false">' + (extra || '') +
+      '<span class="texto">' + rotulo(tipo, nome, valor) + '</span>' + icone(tipo === 'lista' ? 'baixo' : 'calendario') + '</button><div class="painel" hidden></div></div>';
+  }
+
+  /* opcoes: [{ v, r, i }], onde v e r já chegam com o HTML escapado e i é um SVG opcional. */
+  function lista(nome, valor, opcoes) {
+    listas[nome] = opcoes;
+    return montar('lista', nome, valor);
+  }
+  function data(nome, valor) { return montar('data', nome, valor); }
+  function mes(nome, valor) { return montar('mes', nome, valor); }
+
+  function corpo(caixa) {
+    var tipo = caixa.dataset.tipo, valor = caixa.querySelector('input').value, ver = caixa.dataset.ver;
+    var painel = caixa.querySelector('.painel');
+    if (tipo === 'lista') {
+      painel.innerHTML = '<div class="caixas">' + listas[caixa.dataset.nome].map(function (o) {
+        return '<button type="button" class="caixa" data-sel="escolher" data-v="' + o.v + '" aria-pressed="' + (o.v === valor) + '">' + (o.i || '') + o.r + '</button>';
+      }).join('') + '</div>';
+      return;
+    }
+    var ano = Number(ver.slice(0, 4));
+    var titulo = tipo === 'mes' ? String(ano) : MESES[Number(ver.slice(5, 7)) - 1] + ' ' + ano;
+    var html = '<div class="cal-topo"><button type="button" data-sel="mover" data-n="-1" aria-label="Anterior">' + icone('esquerda') + '</button><span>' + titulo +
+      '</span><button type="button" data-sel="mover" data-n="1" aria-label="Próximo">' + icone('direita') + '</button></div>';
+    if (tipo === 'mes') {
+      html += '<div class="meses">' + MESES.map(function (n, i) {
+        var v = ano + '-' + dois(i + 1);
+        return '<button type="button" class="caixa" data-sel="escolher" data-v="' + v + '" aria-pressed="' + (v === valor) + '">' + n.slice(0, 3) + '</button>';
+      }).join('') + '</div><div class="cal-rodape"><span></span><button type="button" data-sel="escolher" data-v="' + hoje().slice(0, 7) + '">Mês atual</button></div>';
+    } else {
+      var m = Number(ver.slice(5, 7)) - 1;
+      var primeiro = new Date(ano, m, 1).getDay(), ultimo = new Date(ano, m + 1, 0).getDate();
+      html += '<div class="dias">' + SEMANA.map(function (s) { return '<small>' + s + '</small>'; }).join('');
+      for (var e = 0; e < primeiro; e++) html += '<span></span>';
+      for (var d = 1; d <= ultimo; d++) {
+        var v = ver.slice(0, 7) + '-' + dois(d);
+        html += '<button type="button" data-sel="escolher" data-v="' + v + '" class="' + (v === hoje() ? 'atual' : '') + '" aria-pressed="' + (v === valor) + '">' + d + '</button>';
+      }
+      html += '</div><div class="cal-rodape"><button type="button" data-sel="escolher" data-v="">Sem data</button><button type="button" data-sel="escolher" data-v="' + hoje() + '">Hoje</button></div>';
+    }
+    painel.innerHTML = html;
+  }
+
+  function fechar(caixa) {
+    caixa.querySelector('.painel').hidden = true;
+    caixa.querySelector('.gatilho').setAttribute('aria-expanded', 'false');
+  }
+
+  document.addEventListener('click', function (e) {
+    var botao = e.target.closest('[data-sel]');
+    var dentro = e.target.closest('.seletor');
+    if (!botao) {
+      if (!dentro && e.target.isConnected) document.querySelectorAll('.seletor').forEach(fechar);
+      return;
+    }
+    e.preventDefault();
+    var caixa = botao.closest('.seletor');
+    var painel = caixa.querySelector('.painel');
+    var input = caixa.querySelector('input');
+    if (botao.dataset.sel === 'abrir') {
+      var abrir = painel.hidden;
+      document.querySelectorAll('.seletor').forEach(fechar);
+      if (!abrir) return;
+      var base = input.value || hoje();
+      caixa.dataset.ver = base.slice(0, 7);
+      corpo(caixa);
+      painel.hidden = false;
+      botao.setAttribute('aria-expanded', 'true');
+      painel.scrollIntoView({ block: 'nearest' });
+    } else if (botao.dataset.sel === 'mover') {
+      var p = caixa.dataset.ver.split('-');
+      var passo = Number(botao.dataset.n) * (caixa.dataset.tipo === 'mes' ? 12 : 1);
+      var t = Number(p[0]) * 12 + Number(p[1]) - 1 + passo;
+      caixa.dataset.ver = Math.floor(t / 12) + '-' + dois(t % 12 + 1);
+      corpo(caixa);
+    } else {
+      input.value = botao.dataset.v;
+      caixa.querySelector('.texto').textContent = '';
+      caixa.querySelector('.texto').innerHTML = rotulo(caixa.dataset.tipo, caixa.dataset.nome, input.value);
+      fechar(caixa);
+      input.dispatchEvent(new Event('change', { bubbles: true }));
+    }
+  });
+
+  return { lista: lista, data: data, mes: mes };
+})();
+</script>

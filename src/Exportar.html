@@ -1,0 +1,120 @@
+<script>
+var Exportar = (function () {
+  var FONTE = 'system-ui, -apple-system, Segoe UI, Roboto, sans-serif';
+
+  function cortar(ctx, texto, largura) {
+    if (ctx.measureText(texto).width <= largura) return texto;
+    while (texto && ctx.measureText(texto + '...').width > largura) texto = texto.slice(0, -1);
+    return texto + '...';
+  }
+
+  function escrever(ctx, texto, x, y, tamanho, peso, cor, alinhar, largura) {
+    ctx.font = peso + ' ' + tamanho + 'px ' + FONTE;
+    ctx.fillStyle = cor;
+    ctx.textAlign = alinhar || 'left';
+    ctx.fillText(largura ? cortar(ctx, texto, largura) : texto, x, y);
+  }
+
+  /* doc: { titulo, subtitulo, secoes: [{ titulo, linhas: [{ nome, detalhe, valor }] }], totais: [{ nome, valor }], rodape } */
+  function desenhar(doc) {
+    var L = 720, M = 40;
+    var altura = 170;
+    doc.secoes.forEach(function (s) { altura += 56 + s.linhas.length * 66; });
+    altura += 40 + doc.totais.length * 44 + 70;
+    var tela = document.createElement('canvas');
+    var escala = altura > 4000 ? 1 : 2;
+    tela.width = L * escala;
+    tela.height = altura * escala;
+    var ctx = tela.getContext('2d');
+    ctx.scale(escala, escala);
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, L, altura);
+    ctx.fillStyle = '#15803d';
+    ctx.fillRect(0, 0, L, 130);
+    escrever(ctx, doc.titulo, M, 62, 32, '700', '#ffffff', 'left', L - 2 * M);
+    escrever(ctx, doc.subtitulo, M, 98, 18, '400', '#dcfce7', 'left', L - 2 * M);
+
+    var y = 170;
+    doc.secoes.forEach(function (s) {
+      escrever(ctx, s.titulo.toUpperCase(), M, y + 10, 14, '700', '#15803d');
+      y += 24;
+      s.linhas.forEach(function (l) {
+        escrever(ctx, l.nome, M, y + 24, 19, '600', '#14161f', 'left', 420);
+        escrever(ctx, l.detalhe, M, y + 48, 14, '400', '#5b6072', 'left', 480);
+        escrever(ctx, l.valor, L - M, y + 32, 20, '700', '#14161f', 'right');
+        ctx.fillStyle = '#e4ece7';
+        ctx.fillRect(M, y + 62, L - 2 * M, 1);
+        y += 66;
+      });
+      y += 32;
+    });
+
+    ctx.fillStyle = '#e5f5ea';
+    ctx.fillRect(M - 16, y, L - 2 * M + 32, doc.totais.length * 44 + 24);
+    y += 12;
+    doc.totais.forEach(function (t, i) {
+      var principal = i === doc.totais.length - 1;
+      escrever(ctx, t.nome, M, y + 28, principal ? 20 : 17, principal ? '700' : '400', '#14161f', 'left', 420);
+      escrever(ctx, t.valor, L - M, y + 28, principal ? 26 : 18, '700', principal ? '#15803d' : '#14161f', 'right');
+      y += 44;
+    });
+    escrever(ctx, doc.rodape, M, y + 50, 13, '400', '#5b6072');
+    return tela;
+  }
+
+  function bytesDe(dataUrl) {
+    var bin = atob(dataUrl.split(',')[1]);
+    var bytes = new Uint8Array(bin.length);
+    for (var i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    return bytes;
+  }
+
+  /* PDF de uma página contendo a imagem do resumo, sem biblioteca externa. */
+  function pdf(tela) {
+    var jpg = bytesDe(tela.toDataURL('image/jpeg', 0.92));
+    var larg = 595, alt = Math.round(595 * tela.height / tela.width);
+    var cod = new TextEncoder();
+    var partes = [], tamanho = 0, posicoes = [];
+    var por = function (p) {
+      var b = typeof p === 'string' ? cod.encode(p) : p;
+      partes.push(b);
+      tamanho += b.length;
+    };
+    var objeto = function (n, corpo) {
+      posicoes[n] = tamanho;
+      por(n + ' 0 obj\n');
+      corpo.forEach(por);
+      por('\nendobj\n');
+    };
+    var desenho = 'q ' + larg + ' 0 0 ' + alt + ' 0 0 cm /Im0 Do Q';
+    por('%PDF-1.4\n');
+    objeto(1, ['<< /Type /Catalog /Pages 2 0 R >>']);
+    objeto(2, ['<< /Type /Pages /Kids [3 0 R] /Count 1 >>']);
+    objeto(3, ['<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ' + larg + ' ' + alt + '] /Resources << /XObject << /Im0 4 0 R >> >> /Contents 5 0 R >>']);
+    objeto(4, ['<< /Type /XObject /Subtype /Image /Width ' + tela.width + ' /Height ' + tela.height +
+      ' /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ' + jpg.length + ' >>\nstream\n', jpg, '\nendstream']);
+    objeto(5, ['<< /Length ' + desenho.length + ' >>\nstream\n' + desenho + '\nendstream']);
+    var inicio = tamanho;
+    var tabela = 'xref\n0 6\n0000000000 65535 f \n';
+    for (var i = 1; i <= 5; i++) tabela += ('0000000000' + posicoes[i]).slice(-10) + ' 00000 n \n';
+    por(tabela + 'trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n' + inicio + '\n%%EOF');
+    return new Blob(partes, { type: 'application/pdf' });
+  }
+
+  function png(tela) {
+    return new Blob([bytesDe(tela.toDataURL('image/png'))], { type: 'image/png' });
+  }
+
+  function baixar(blob, nome) {
+    var a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = nome;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(function () { URL.revokeObjectURL(a.href); }, 30000);
+  }
+
+  return { desenhar: desenhar, pdf: pdf, png: png, baixar: baixar };
+})();
+</script>

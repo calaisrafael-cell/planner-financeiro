@@ -1,0 +1,14 @@
+{
+  "name": "planner-financeiro",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Gestão de gastos individuais e conjuntos, com divisão proporcional e planejamento",
+  "engines": { "node": ">=22.13" },
+  "scripts": {
+    "start": "node local/servidor.js",
+    "demo": "node local/servidor.js --demo",
+    "test": "node --test",
+    "web": "node web/montar.js",
+    "exportar-sql": "node web/exportar-sql.js"
+  }
+}

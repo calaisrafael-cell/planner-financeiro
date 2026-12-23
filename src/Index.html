@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<?!= incluir('Estilos'); ?>
+</head>
+<body>
+<div id="app">
+  <aside class="nav" id="nav" aria-label="Seções"></aside>
+  <div class="palco">
+    <header class="topo" id="topo"></header>
+    <main id="conteudo"><p class="carregando">Carregando seus dados...</p></main>
+  </div>
+</div>
+<div id="modal" class="fundo" hidden></div>
+<div id="aviso" class="aviso" role="status" hidden></div>
+<?!= incluir('Seletores'); ?>
+<?!= incluir('Calculos'); ?>
+<?!= incluir('Exportar'); ?>
+<?!= incluir('App'); ?>
+</body>
+</html>
