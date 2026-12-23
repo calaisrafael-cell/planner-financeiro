@@ -300,7 +300,44 @@
     if (sessao && !document.getElementById('login') && expirou()) bloquear();
   }
 
+  /* Cópia em SQL: colada no SQL Editor, devolve o que foi apagado sem mexer no que ainda existe. */
+  function textoDaCopia(dados) {
+    var aspas = function (v) { return "'" + String(v).replace(/'/g, "''") + "'"; };
+    var linhas = ['-- Cópia dos dados do MyFinance. Para restaurar, cole no SQL Editor do Supabase e clique em Run.', 'begin;'];
+    Object.keys(ESQUEMA).forEach(function (colecao) {
+      var campos = Object.keys(ESQUEMA[colecao]);
+      (dados[colecao] || []).forEach(function (item) {
+        var linha = codificar(colecao, item);
+        linhas.push('insert into public.' + colecao + ' (' + campos.map(function (c) { return '"' + c + '"'; }).join(', ') + ') values (' +
+          campos.map(function (c) { return aspas(linha[c]); }).join(', ') + ') on conflict (id) do nothing;');
+      });
+    });
+    return linhas.concat('commit;').join('\n') + '\n';
+  }
+
+  /* No celular abre o menu de compartilhar (Arquivos, e-mail); no computador baixa. */
+  function baixarCopia(dados) {
+    var hoje = new Date();
+    var nome = 'myfinance-copia-' + hoje.getFullYear() + '-' + ('0' + (hoje.getMonth() + 1)).slice(-2) + '-' + ('0' + hoje.getDate()).slice(-2) + '.sql';
+    var arquivo = new File([textoDaCopia(dados)], nome, { type: 'text/plain' });
+    if (navigator.canShare && /iPhone|iPad|Android/i.test(navigator.userAgent) && navigator.canShare({ files: [arquivo] })) {
+      return navigator.share({ files: [arquivo] }).then(function () { return true; }, function (e) {
+        if (e.name === 'AbortError') return false;
+        throw e;
+      });
+    }
+    var link = document.createElement('a');
+    link.href = URL.createObjectURL(arquivo);
+    link.download = nome;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    setTimeout(function () { URL.revokeObjectURL(link.href); }, 10000);
+    return Promise.resolve(true);
+  }
+
   window.Transporte = {
+    baixarCopia: baixarCopia,
     temBiometria: temBiometria,
     biometriaAtiva: function () { return !!ler_('planner-bio'); },
     alternarBiometria: function () {

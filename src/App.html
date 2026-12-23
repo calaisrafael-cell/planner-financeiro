@@ -878,7 +878,8 @@
     }).join('');
     var sair = window.Transporte ? '<div class="acoes">' +
       (window.Transporte.temBiometria ? '<button class="btn" data-acao="biometria">' + (window.Transporte.biometriaAtiva() ? 'Desativar Face ID neste aparelho' : 'Ativar Face ID neste aparelho') + '</button>' : '') +
-      '<button class="btn" data-acao="sair">Sair da conta neste aparelho</button></div><p class="nota">O app pede Face ID ou senha depois de 5 minutos sem uso.</p>' : '';
+      '<button class="btn" data-acao="copia">' + icone('baixar') + 'Baixar cópia dos dados</button>' +
+      '<button class="btn" data-acao="sair">Sair da conta neste aparelho</button></div><p class="nota">A cópia inclui o que este login enxerga: os gastos em conjunto e os seus individuais.</p><p class="nota">O app pede Face ID ou senha depois de 5 minutos sem uso.</p>' : '';
     return '<div>' + novo + '</div><div class="grade duas">' + cartas + '</div>' + sair;
   }
 
@@ -959,6 +960,11 @@
     comPlanos: function () { estado.comPlanos = !estado.comPlanos; desenhar(); },
     fechar: fechar,
     sair: function () { window.Transporte.sair(); },
+    copia: function () {
+      window.Transporte.baixarCopia(estado.dados).then(function (feito) {
+        if (feito) avisar('Cópia gerada');
+      }, function () { avisar('Não foi possível gerar a cópia.'); });
+    },
     biometria: function () {
       window.Transporte.alternarBiometria().then(function (ativa) {
         desenhar();

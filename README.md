@@ -23,7 +23,10 @@ Os dados lançados no computador não vão para a planilha do Google.
 
        insert into public.autorizados (user_id) select id from auth.users on conflict do nothing;
 
-No primeiro acesso, cada login escolhe se é Rafael ou Karol. Gastos e planos individuais só aparecem
+Em Pessoas, "Baixar cópia dos dados" gera um SQL com o que aquele login enxerga; para restaurar o que
+   foi apagado, rode o arquivo no SQL Editor (ele não desfaz edições). Cada pessoa precisa baixar a sua.
+
+   No primeiro acesso, cada login escolhe se é Rafael ou Karol. Gastos e planos individuais só aparecem
    para o dono (travado no banco). Ganhos e gastos em conjunto aparecem para os dois. Quem administra
    o projeto no Supabase continua vendo todas as tabelas pelo painel. A versão do Apps Script não
    faz essa separação. Ao mudar o `esquema.sql`, rode o arquivo de novo.
