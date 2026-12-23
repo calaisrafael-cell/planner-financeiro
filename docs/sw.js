@@ -1,5 +1,5 @@
 /* Guarda a tela para abrir sem demora; os dados sempre vêm do banco. */
-const CACHE = 'planner-810d2b1d1c';
+const CACHE = 'planner-97f27cc7b4';
 const ARQUIVOS = ['./', 'manifest.webmanifest', 'icone-180.png', 'icone-192.png', 'icone-512.png'];
 self.addEventListener('install', e => e.waitUntil(caches.open(CACHE).then(c => c.addAll(ARQUIVOS)).then(() => self.skipWaiting())));
 self.addEventListener('activate', e => e.waitUntil(caches.keys()

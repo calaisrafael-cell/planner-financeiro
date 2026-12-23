@@ -26,6 +26,9 @@ Os dados lançados no computador não vão para a planilha do Google.
 Em Pessoas, "Baixar cópia dos dados" gera um SQL com o que aquele login enxerga; para restaurar o que
    foi apagado, rode o arquivo no SQL Editor (ele não desfaz edições). Cada pessoa precisa baixar a sua.
 
+   Convites: em Authentication, URL Configuration, use o endereço do app como Site URL. O link do convite
+   abre a tela de criar senha. Depois de convidar, rode de novo a linha de liberação acima.
+
    No primeiro acesso, cada login escolhe se é Rafael ou Karol. Gastos e planos individuais só aparecem
    para o dono (travado no banco). Ganhos e gastos em conjunto aparecem para os dois. Quem administra
    o projeto no Supabase continua vendo todas as tabelas pelo painel. A versão do Apps Script não

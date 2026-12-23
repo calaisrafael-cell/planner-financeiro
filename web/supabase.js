@@ -336,6 +336,84 @@
     return Promise.resolve(true);
   }
 
+  /* O link do convite (ou de redefinição) chega com o acesso depois do # do endereço. */
+  function lerLink() {
+    var p = new URLSearchParams(location.hash.slice(1));
+    var link = null;
+    if (p.get('access_token') && /^(invite|recovery)$/.test(p.get('type'))) {
+      link = { access_token: p.get('access_token'), refresh_token: p.get('refresh_token'), expires_in: Number(p.get('expires_in')) || 3600 };
+    } else if (p.get('error_description')) {
+      link = { erro: 'Este link não vale mais. Peça um novo convite.' };
+    }
+    if (link) history.replaceState(null, '', location.pathname + location.search);
+    return link;
+  }
+
+  function telaSenha(link) {
+    var caixa = document.createElement('div');
+    caixa.id = 'login';
+    caixa.innerHTML = '<form class="carta"><img src="icone-192.png" alt="" width="72" height="72"><h1>Criar senha</h1>' +
+      '<label class="campo">Nova senha<input type="password" name="senha" autocomplete="new-password" minlength="8" required></label>' +
+      '<label class="campo">Repita a senha<input type="password" name="repetir" autocomplete="new-password" minlength="8" required></label>' +
+      '<div data-quem></div><p class="erro" role="alert"></p><button type="submit" class="btn forte">Salvar e entrar</button></form>';
+    document.body.appendChild(caixa);
+    var form = caixa.querySelector('form'), erro = caixa.querySelector('.erro'), botao = caixa.querySelector('button[type=submit]');
+    var quem = caixa.querySelector('[data-quem]'), escolhida = '', precisaEscolher = false;
+
+    /* Quem ainda não tem pessoa escolhe aqui mesmo, para não ser perguntado depois. */
+    botao.disabled = true;
+    Promise.all([rpc('eu', {}, link.access_token), rpc('vinculadas', {}, link.access_token), ler('pessoas', link.access_token, 0, [])]).then(function (r) {
+      botao.disabled = false;
+      var livres = r[2].filter(function (p) { return String(p.ativo) !== '0' && (r[1] || []).indexOf(p.id) < 0; });
+      if (r[0] || !livres.length) return;
+      precisaEscolher = true;
+      quem.innerHTML = '<p class="nota">Quem é você?</p><div class="acoes"></div>';
+      livres.forEach(function (p) {
+        var b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'btn';
+        b.textContent = p.nome;
+        b.setAttribute('aria-pressed', 'false');
+        b.onclick = function () {
+          escolhida = p.id;
+          quem.querySelectorAll('button').forEach(function (x) { x.className = x === b ? 'btn forte' : 'btn'; x.setAttribute('aria-pressed', String(x === b)); });
+          erro.textContent = '';
+        };
+        quem.querySelector('.acoes').appendChild(b);
+      });
+    }, function () { botao.disabled = false; });
+
+    form.onsubmit = function (e) {
+      e.preventDefault();
+      erro.textContent = '';
+      if (form.senha.value !== form.repetir.value) { erro.textContent = 'As duas senhas estão diferentes.'; return; }
+      if (precisaEscolher && !escolhida) { erro.textContent = 'Escolha quem é você.'; return; }
+      botao.disabled = true;
+      pedir('/auth/v1/user', { method: 'PUT', body: JSON.stringify({ password: form.senha.value }) }, link.access_token)
+        .then(function (usuario) {
+          if (!escolhida) return usuario;
+          /* Se a escolha falhar, o app pergunta de novo depois de entrar. */
+          var seguir = function () { return usuario; };
+          return rpc('escolher_pessoa', { p: escolhida }, link.access_token).then(seguir, seguir);
+        })
+        .then(function (usuario) {
+          receber(link);
+          por_('planner-bio', null);
+          por_('planner-email', usuario.email);
+          por_('planner-ultimo', String(Date.now()));
+          abertura();
+          caixa.remove();
+          if (aoEntrar) aoEntrar();
+          setTimeout(oferecerBiometria, 2300);
+        })
+        .catch(function (x) {
+          erro.textContent = x.status === 401 || x.status === 403 ? 'Este link não vale mais. Peça um novo convite.' :
+            x.status === 422 ? 'Senha não aceita. Use uma mais longa, com letras e números.' : x.message;
+          botao.disabled = false;
+        });
+    };
+  }
+
   window.Transporte = {
     baixarCopia: baixarCopia,
     temBiometria: temBiometria,
@@ -351,7 +429,10 @@
     iniciar: function (carregar) {
       aoEntrar = carregar;
       var entrar = function () { abertura(); carregar(); };
-      if (!sessao || !cfg.url) telaLogin();
+      var link = cfg.url && lerLink();
+      if (link && link.access_token) telaSenha(link);
+      else if (link) { telaLogin(); document.querySelector('#login .erro').textContent = link.erro; }
+      else if (!sessao || !cfg.url) telaLogin();
       else if (expirou()) bloquear(entrar);
       else entrar();
       ['pointerdown', 'keydown'].forEach(function (t) { document.addEventListener(t, function () { conferir(); usar(); }, true); });
