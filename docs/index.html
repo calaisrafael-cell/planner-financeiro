@@ -1206,11 +1206,55 @@ if (typeof module !== 'undefined') {
     });
   }
 
+  function nomes() {
+    try { return JSON.parse(localStorage.getItem('planner-nomes')) || {}; } catch (e) { return {}; }
+  }
+  function emailDe(texto) {
+    var t = String(texto).trim();
+    return t.indexOf('@') >= 0 ? t : nomes()[t.toLowerCase()] || '';
+  }
+  var PRIMEIRA_VEZ = 'Na primeira vez neste aparelho, entre com o seu e-mail.';
+
+  /* A escolha feita ao criar a senha fica guardada no usuário e vale em qualquer aparelho. */
+  function aplicarEscolha(tk, identidadeAtual, tabelas) {
+    if (!identidadeAtual.escolher) return Promise.resolve(identidadeAtual);
+    return pedir('/auth/v1/user', {}, tk).then(function (usuario) {
+      var nome = usuario && usuario.user_metadata && usuario.user_metadata.pessoa;
+      if (!nome) return identidadeAtual;
+      var mesmo = function (x) { return x.nome.toLowerCase() === String(nome).toLowerCase(); };
+      var existente = tabelas.pessoas.filter(mesmo)[0];
+      var obter = Promise.resolve(existente);
+      /* "Outra pessoa": cadastra o nome digitado antes de ligar ao login. */
+      if (!existente) {
+        var banco = bancoComRegistro(JSON.parse(JSON.stringify(tabelas)));
+        executarAcao(banco, 'salvarPessoa', { nome: nome });
+        obter = rpc('aplicar', { operacoes: banco.operacoes }, tk).then(function () { return banco.listar('pessoas').filter(mesmo)[0]; });
+      }
+      return obter.then(function (p) {
+        return rpc('escolher_pessoa', { p: p.id }, tk).then(function () {
+          return { eu: p.id, vinculadas: identidadeAtual.vinculadas.concat(p.id), escolher: false };
+        });
+      });
+    }).catch(function () { return identidadeAtual; });
+  }
+
   function api(acao, dados) {
     return token().then(function (tk) {
       return Promise.all([carregarTudo(tk), identidade(tk)]).then(function (lido) {
+        return aplicarEscolha(tk, lido[1], lido[0]).then(function (quem) {
+          /* a trava de gastos individuais só mostra os da pessoa depois da escolha */
+          return quem === lido[1] ? [lido[0], quem] : carregarTudo(tk).then(function (t) { return [t, quem]; });
+        });
+      }).then(function (lido) {
         var banco = bancoComRegistro(lido[0]);
         var resultado = executarAcao(banco, acao, dados);
+        var minha = (resultado.pessoas || []).filter(function (p) { return p.id === lido[1].eu; })[0];
+        var email = ler_('planner-email');
+        if (minha && email) {
+          var mapa = nomes();
+          mapa[minha.nome.toLowerCase()] = email;
+          por_('planner-nomes', JSON.stringify(mapa));
+        }
         var resposta = { dados: resultado, demo: false, eu: lido[1].eu, vinculadas: lido[1].vinculadas, escolher: lido[1].escolher };
         if (!banco.operacoes.length) return resposta;
         return rpc('aplicar', { operacoes: banco.operacoes }, tk).then(function () { return resposta; });
@@ -1239,7 +1283,7 @@ if (typeof module !== 'undefined') {
     var caixa = document.createElement('div');
     caixa.id = 'login';
     caixa.innerHTML = '<form class="carta"><img src="icone-192.png" alt="" width="72" height="72"><h1>MyFinance</h1>' +
-      '<label class="campo">E-mail<input type="email" name="email" autocomplete="username" required></label>' +
+      '<label class="campo">Usuário ou e-mail<input type="text" name="email" autocomplete="username" autocapitalize="none" spellcheck="false" required></label>' +
       '<label class="campo">Senha<input type="password" name="senha" autocomplete="current-password" required></label>' +
       '<p class="erro" role="alert"></p><button type="submit" class="btn forte">Entrar</button></form>';
     document.body.appendChild(caixa);
@@ -1253,11 +1297,13 @@ if (typeof module !== 'undefined') {
     form.onsubmit = function (e) {
       e.preventDefault();
       erro.textContent = '';
+      var informado = emailDe(form.email.value);
+      if (!informado) { erro.textContent = PRIMEIRA_VEZ; return; }
       botao.disabled = true;
-      pedir('/auth/v1/token?grant_type=password', { method: 'POST', body: JSON.stringify({ email: form.email.value.trim(), password: form.senha.value }) })
+      pedir('/auth/v1/token?grant_type=password', { method: 'POST', body: JSON.stringify({ email: informado, password: form.senha.value }) })
         .then(function (r) {
           receber(r);
-          var email = form.email.value.trim();
+          var email = informado;
           if ((ler_('planner-email') || '').toLowerCase() !== email.toLowerCase()) por_('planner-bio', null);
           por_('planner-email', email);
           por_('planner-ultimo', String(Date.now()));
@@ -1267,7 +1313,7 @@ if (typeof module !== 'undefined') {
           setTimeout(oferecerBiometria, 2300);
         })
         .catch(function (x) {
-          erro.textContent = x.status === 400 ? 'E-mail ou senha incorretos.' : x.message;
+          erro.textContent = x.status === 400 ? 'Usuário ou senha incorretos.' : x.message;
           botao.disabled = false;
         });
     };
@@ -1362,7 +1408,7 @@ if (typeof module !== 'undefined') {
     tela.id = 'bloqueio';
     tela.innerHTML = '<form class="carta"><img src="icone-192.png" alt="" width="72" height="72"><h1>Bloqueado</h1>' +
       (bio ? '<button type="button" class="btn forte" data-bio>Entrar com Face ID</button>' : '') +
-      '<label class="campo">E-mail<input type="email" name="email" autocomplete="username" required></label>' +
+      '<label class="campo">Usuário ou e-mail<input type="text" name="email" autocomplete="username" autocapitalize="none" spellcheck="false" required></label>' +
       '<label class="campo">Senha<input type="password" name="senha" autocomplete="current-password" required></label>' +
       '<p class="erro" role="alert"></p><button type="submit" class="btn' + (bio ? '' : ' forte') + '">Entrar com senha</button>' +
       '<button type="button" class="btn" data-sair>Sair da conta</button></form>';
@@ -1379,8 +1425,9 @@ if (typeof module !== 'undefined') {
     form.onsubmit = function (e) {
       e.preventDefault();
       erro.textContent = '';
+      var email = emailDe(form.email.value);
+      if (!email) { erro.textContent = PRIMEIRA_VEZ; return; }
       botao.disabled = true;
-      var email = form.email.value.trim();
       pedir('/auth/v1/token?grant_type=password', { method: 'POST', body: JSON.stringify({ email: email, password: form.senha.value }) })
         .then(function (r) {
           receber(r);
@@ -1392,7 +1439,7 @@ if (typeof module !== 'undefined') {
           location.reload();
         })
         .catch(function (x) {
-          erro.textContent = x.status === 400 ? 'E-mail ou senha incorretos.' : x.message;
+          erro.textContent = x.status === 400 ? 'Usuário ou senha incorretos.' : x.message;
           botao.disabled = false;
         });
     };
@@ -1460,44 +1507,27 @@ if (typeof module !== 'undefined') {
       '<div data-quem></div><p class="erro" role="alert"></p><button type="submit" class="btn forte">Salvar e entrar</button></form>';
     document.body.appendChild(caixa);
     var form = caixa.querySelector('form'), erro = caixa.querySelector('.erro'), botao = caixa.querySelector('button[type=submit]');
-    var quem = caixa.querySelector('[data-quem]'), escolhida = '', precisaEscolher = false;
-
-    /* Quem ainda não tem pessoa escolhe aqui mesmo, para não ser perguntado depois. */
-    botao.disabled = true;
-    Promise.all([rpc('eu', {}, link.access_token), rpc('vinculadas', {}, link.access_token), ler('pessoas', link.access_token, 0, [])]).then(function (r) {
-      botao.disabled = false;
-      var livres = r[2].filter(function (p) { return String(p.ativo) !== '0' && (r[1] || []).indexOf(p.id) < 0; });
-      if (r[0] || !livres.length) return;
-      precisaEscolher = true;
-      quem.innerHTML = '<p class="nota">Quem é você?</p><div class="acoes"></div>';
-      livres.forEach(function (p) {
-        var b = document.createElement('button');
-        b.type = 'button';
-        b.className = 'btn';
-        b.textContent = p.nome;
-        b.setAttribute('aria-pressed', 'false');
-        b.onclick = function () {
-          escolhida = p.id;
-          quem.querySelectorAll('button').forEach(function (x) { x.className = x === b ? 'btn forte' : 'btn'; x.setAttribute('aria-pressed', String(x === b)); });
-          erro.textContent = '';
-        };
-        quem.querySelector('.acoes').appendChild(b);
-      });
-    }, function () { botao.disabled = false; });
+    var quem = caixa.querySelector('[data-quem]');
+    quem.innerHTML = '<div class="campo"><b>Quem é você?</b>' + Seletores.lista('pessoa', '', [{ v: 'Rafael', r: 'Rafael' }, { v: 'Karol', r: 'Karol' }, { v: 'outra', r: 'Outra pessoa' }]) + '</div>' +
+      '<label class="campo" data-novo hidden>Seu nome<input type="text" name="novonome" maxlength="30" autocomplete="given-name"></label>';
+    quem.addEventListener('change', function (e) {
+      if (e.target.name === 'pessoa') quem.querySelector('[data-novo]').hidden = e.target.value !== 'outra';
+    });
+    /* Na redefinição de senha a pessoa já está escolhida. */
+    rpc('eu', {}, link.access_token).then(function (eu) { if (eu) quem.innerHTML = ''; }, function () { return null; });
 
     form.onsubmit = function (e) {
       e.preventDefault();
       erro.textContent = '';
       if (form.senha.value !== form.repetir.value) { erro.textContent = 'As duas senhas estão diferentes.'; return; }
-      if (precisaEscolher && !escolhida) { erro.textContent = 'Escolha quem é você.'; return; }
+      var campo = quem.querySelector('input[name=pessoa]'), escolhida = campo ? campo.value : '';
+      if (campo && !escolhida) { erro.textContent = 'Escolha quem é você.'; return; }
+      if (escolhida === 'outra') {
+        escolhida = quem.querySelector('[name=novonome]').value.trim();
+        if (!escolhida) { erro.textContent = 'Digite o seu nome.'; return; }
+      }
       botao.disabled = true;
-      pedir('/auth/v1/user', { method: 'PUT', body: JSON.stringify({ password: form.senha.value }) }, link.access_token)
-        .then(function (usuario) {
-          if (!escolhida) return usuario;
-          /* Se a escolha falhar, o app pergunta de novo depois de entrar. */
-          var seguir = function () { return usuario; };
-          return rpc('escolher_pessoa', { p: escolhida }, link.access_token).then(seguir, seguir);
-        })
+      pedir('/auth/v1/user', { method: 'PUT', body: JSON.stringify(escolhida ? { password: form.senha.value, data: { pessoa: escolhida } } : { password: form.senha.value }) }, link.access_token)
         .then(function (usuario) {
           receber(link);
           por_('planner-bio', null);

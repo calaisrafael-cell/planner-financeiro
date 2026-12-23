@@ -56,6 +56,18 @@ select 'p_mxz7960912dvxh', 'Karol', '1', '1'
 where not exists (select 1 from public.pessoas where lower(nome) = 'karol')
 on conflict (id) do nothing;
 
+-- Quem é convidado pelo painel já entra liberado. Só o administrador consegue convidar.
+create or replace function public.liberar_convidado() returns trigger
+language plpgsql security definer set search_path = public as $$
+begin
+  insert into public.autorizados (user_id) values (new.id) on conflict do nothing;
+  return new;
+end $$;
+drop trigger if exists liberar_convidado on auth.users;
+create trigger liberar_convidado after insert or update of invited_at on auth.users
+  for each row when (new.invited_at is not null) execute function public.liberar_convidado();
+insert into public.autorizados (user_id) select id from auth.users where invited_at is not null on conflict do nothing;
+
 create or replace function public.eu() returns text
 language sql stable security definer set search_path = public as $$
   select pessoa_id from public.autorizados where user_id = auth.uid();
