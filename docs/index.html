@@ -5,10 +5,10 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-<meta name="apple-mobile-web-app-title" content="Planner">
+<meta name="apple-mobile-web-app-title" content="MyFinance">
 <meta name="theme-color" content="#168a43">
 <meta name="referrer" content="no-referrer">
-<title>Planner financeiro</title>
+<title>MyFinance</title>
 <link rel="apple-touch-icon" href="icone-180.png">
 <link rel="icon" href="icone-192.png">
 <link rel="manifest" href="manifest.webmanifest">
@@ -17,6 +17,21 @@
 #login form { width: 100%; max-width: 360px; }
 #login img { align-self: center; border-radius: 18px; }
 #login h1 { text-align: center; font-size: 22px; }
+#abertura { position: fixed; inset: 0; z-index: 200; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; background: #168a43; color: #fff; animation: sumir .4s ease 1.7s forwards; }
+#abertura svg { width: min(70vw, 260px); overflow: visible; }
+#abertura b { font-size: 28px; opacity: 0; animation: surgir .4s ease 1.2s forwards; }
+#abertura .moeda-a { animation: cruzar-a 1.2s cubic-bezier(.6, 0, .3, 1) both; }
+#abertura .moeda-b { animation: cruzar-b 1.2s cubic-bezier(.6, 0, .3, 1) both; }
+#abertura .cifrao { opacity: 0; animation: surgir .3s ease 1.1s forwards; }
+@keyframes cruzar-a { 0% { transform: translate(70px, 0); opacity: 0; } 20% { opacity: 1; } 55% { transform: translate(13px, -24px); } 100% { transform: translate(0, 0); } }
+@keyframes cruzar-b { 0% { transform: translate(-70px, 0); opacity: 0; } 20% { opacity: 1; } 55% { transform: translate(-13px, 24px); } 100% { transform: translate(0, 0); } }
+@keyframes surgir { to { opacity: 1; } }
+@keyframes sumir { to { opacity: 0; visibility: hidden; } }
+@media (prefers-reduced-motion: reduce) {
+  #abertura { animation-delay: .5s; }
+  #abertura .moeda-a, #abertura .moeda-b { animation: none; }
+  #abertura b, #abertura .cifrao { animation: none; opacity: 1; }
+}
 </style>
 <meta charset="utf-8">
 <style>
@@ -1103,7 +1118,9 @@ if (typeof module !== 'undefined') {
           var corpo = null;
           try { corpo = t ? JSON.parse(t) : null; } catch (e) { corpo = null; }
           if (r.ok) return corpo;
-          var erro = new Error((corpo && (corpo.message || corpo.error_description || corpo.msg)) || 'Falha na comunicação com o banco (' + r.status + ').');
+          var mensagem = (corpo && (corpo.message || corpo.error_description || corpo.msg)) || 'Falha na comunicação com o banco (' + r.status + ').';
+          if (/row-level security/i.test(mensagem)) mensagem = 'Você não tem permissão para gravar isso.';
+          var erro = new Error(mensagem);
           erro.status = r.status;
           throw erro;
         });
@@ -1168,16 +1185,44 @@ if (typeof module !== 'undefined') {
     };
   }
 
+  function rpc(nome, corpo, tk) {
+    return pedir('/rest/v1/rpc/' + nome, { method: 'POST', body: JSON.stringify(corpo || {}) }, tk);
+  }
+
+  /* Banco ainda sem o SQL novo: segue sem separar por login. */
+  function identidade(tk) {
+    return Promise.all([rpc('eu', {}, tk), rpc('vinculadas', {}, tk)]).then(function (r) {
+      return { eu: r[0] || '', vinculadas: r[1] || [], escolher: !r[0] };
+    }, function (erro) {
+      if (erro.status === 404) return { eu: '', vinculadas: [], escolher: false };
+      throw erro;
+    });
+  }
+
   function api(acao, dados) {
     return token().then(function (tk) {
-      return carregarTudo(tk).then(function (tabelas) {
-        var banco = bancoComRegistro(tabelas);
+      return Promise.all([carregarTudo(tk), identidade(tk)]).then(function (lido) {
+        var banco = bancoComRegistro(lido[0]);
         var resultado = executarAcao(banco, acao, dados);
-        if (!banco.operacoes.length) return { dados: resultado, demo: false };
-        return pedir('/rest/v1/rpc/aplicar', { method: 'POST', body: JSON.stringify({ operacoes: banco.operacoes }) }, tk)
-          .then(function () { return { dados: resultado, demo: false }; });
+        var resposta = { dados: resultado, demo: false, eu: lido[1].eu, vinculadas: lido[1].vinculadas, escolher: lido[1].escolher };
+        if (!banco.operacoes.length) return resposta;
+        return rpc('aplicar', { operacoes: banco.operacoes }, tk).then(function () { return resposta; });
       });
     });
+  }
+
+  /* As duas moedas se cruzam enquanto os dados carregam. */
+  function abertura() {
+    if (document.getElementById('abertura')) return;
+    var tela = document.createElement('div');
+    tela.id = 'abertura';
+    tela.setAttribute('aria-hidden', 'true');
+    tela.innerHTML = '<svg viewBox="0 0 112 112"><g class="moeda-a"><circle cx="42" cy="56" r="27" fill="#fff"/></g>' +
+      '<g class="moeda-b"><circle cx="68" cy="56" r="27" fill="#cbf0d7" stroke="#168a43" stroke-width="5"/>' +
+      '<path class="cifrao" d="M76 47C72 43 60 44 60 50C60 57 76 54 76 62C76 68 64 69 59 65M68 39V73" fill="none" stroke="#168a43" stroke-width="5" stroke-linecap="round"/></g></svg>' +
+      '<b>MyFinance</b>';
+    document.body.appendChild(tela);
+    setTimeout(function () { tela.remove(); }, 2200);
   }
 
   var aoEntrar = null;
@@ -1186,7 +1231,7 @@ if (typeof module !== 'undefined') {
     if (document.getElementById('login')) return;
     var caixa = document.createElement('div');
     caixa.id = 'login';
-    caixa.innerHTML = '<form class="carta"><img src="icone-192.png" alt="" width="72" height="72"><h1>Planner</h1>' +
+    caixa.innerHTML = '<form class="carta"><img src="icone-192.png" alt="" width="72" height="72"><h1>MyFinance</h1>' +
       '<label class="campo">E-mail<input type="email" name="email" autocomplete="username" required></label>' +
       '<label class="campo">Senha<input type="password" name="senha" autocomplete="current-password" required></label>' +
       '<p class="erro" role="alert"></p><button type="submit" class="btn forte">Entrar</button></form>';
@@ -1205,6 +1250,7 @@ if (typeof module !== 'undefined') {
       pedir('/auth/v1/token?grant_type=password', { method: 'POST', body: JSON.stringify({ email: form.email.value.trim(), password: form.senha.value }) })
         .then(function (r) {
           receber(r);
+          abertura();
           caixa.remove();
           if (aoEntrar) aoEntrar();
         })
@@ -1217,9 +1263,12 @@ if (typeof module !== 'undefined') {
 
   window.Transporte = {
     api: api,
+    escolher: function (id) {
+      return token().then(function (tk) { return rpc('escolher_pessoa', { p: id }, tk); });
+    },
     iniciar: function (carregar) {
       aoEntrar = carregar;
-      if (sessao && cfg.url) carregar();
+      if (sessao && cfg.url) { abertura(); carregar(); }
       else telaLogin();
     },
     sair: function () {
@@ -1287,7 +1336,7 @@ if (typeof module !== 'undefined') {
     'Compras': ['sacola', '#4a5a70'], 'Casa e móveis': ['sofa', '#8a5a2b'], 'Pets': ['pata', '#a97a0a'], 'Dívidas': ['recibo', '#a61e4d'], 'Outros': ['carteira', '#64748b']
   };
 
-  var estado = { dados: null, aba: 'inicio', mes: '', pessoa: '', pessoaAcerto: '', situacao: 'todos', comPlanos: true, mesAcerto: '', escopo: 'tudo', demo: false, carregadoEm: 0 };
+  var estado = { dados: null, aba: 'inicio', mes: '', pessoa: '', pessoaAcerto: '', situacao: 'todos', comPlanos: true, mesAcerto: '', escopo: 'tudo', demo: false, carregadoEm: 0, eu: '', vinculadas: [] };
   var documentoAtual = null;
 
   function el(id) { return document.getElementById(id); }
@@ -1358,11 +1407,16 @@ if (typeof module !== 'undefined') {
     chamar(acao, dados).then(function (r) {
       estado.dados = r.dados;
       estado.demo = r.demo;
+      var novo = r.eu && r.eu !== estado.eu;
+      estado.eu = r.eu || '';
+      estado.vinculadas = r.vinculadas || [];
+      if (novo) estado.pessoa = estado.pessoaAcerto = estado.eu;
       estado.carregadoEm = Date.now();
       if (mensagem) avisar(mensagem);
       if (acao !== 'carregar') fechar();
       desenhar();
       if (depois) depois();
+      if (r.escolher) escolherQuem();
     }).catch(function (e) {
       var texto = e && e.message ? e.message.replace(/^Error: /, '') : 'Não foi possível concluir. Verifique a conexão.';
       var campo = document.querySelector('#modal .erro');
@@ -1373,6 +1427,27 @@ if (typeof module !== 'undefined') {
       ocupado = false;
       document.body.classList.remove('ocupado');
     });
+  }
+
+  function escolherQuem() {
+    abrir('Quem é você?', '<p class="nota">A escolha vale para este login. Os gastos individuais de cada um ficam visíveis só para a própria pessoa.</p><p class="erro"></p><div class="acoes">' +
+      estado.dados.pessoas.map(function (p) { return '<button class="btn forte" data-eu="' + p.id + '">' + esc(p.nome) + '</button>'; }).join('') + '</div>', function (m) {
+      m.querySelectorAll('[data-eu]').forEach(function (b) {
+        b.onclick = function () {
+          window.Transporte.escolher(b.dataset.eu).then(function () { fechar(); enviar('carregar'); }, function (e) { m.querySelector('.erro').textContent = e.message; });
+        };
+      });
+    });
+  }
+
+  /* Na visão "Em conjunto" de quem está logado, gastos e planos individuais ficam de fora. */
+  function visao() {
+    if (!estado.eu || estado.pessoa) return estado.dados;
+    var copia = {};
+    Object.keys(estado.dados).forEach(function (k) { copia[k] = estado.dados[k]; });
+    copia.despesas = estado.dados.despesas.filter(function (x) { return x.tipo === 'conjunta'; });
+    copia.planos = estado.dados.planos.filter(function (x) { return x.participantes.length > 1; });
+    return copia;
   }
 
   function fechar() {
@@ -1502,7 +1577,8 @@ if (typeof module !== 'undefined') {
       return '<button class="btn icone so-movel" data-acao="aba" data-id="' + id + '" aria-label="' + nome + '" title="' + nome + '"' +
         (estado.aba === id ? ' aria-current="page"' : '') + '>' + icone(desenho) + '</button>';
     };
-    var html = '<div class="linha"><h1>' + aba.nome + (estado.demo ? ' <span class="selo">Dados de exemplo</span>' : '') + '</h1><div class="atalhos">' +
+    var titulo = estado.eu && estado.aba === 'inicio' ? 'Olá, ' + esc(pessoa(estado.eu).nome) + '!' : aba.nome;
+    var html = '<div class="linha"><h1>' + titulo + (estado.demo ? ' <span class="selo">Dados de exemplo</span>' : '') + '</h1><div class="atalhos">' +
       atalho('previsao', 'Previsão', 'barras') + atalho('pessoas', 'Pessoas', 'pessoas') + botaoTema() + '</div></div>';
     if (comMes) {
       var nomeDe = function (n) { return rotuloMes(Calc.somarMeses(estado.mes, n)).split(' ')[0]; };
@@ -1514,13 +1590,14 @@ if (typeof module !== 'undefined') {
       var escolhida = acerto ? estado.pessoaAcerto : estado.pessoa;
       var lista = acerto ? [] : [{ id: '', nome: 'Em conjunto' }];
       lista = lista.concat(ativas());
+      if (estado.eu && !acerto) lista = [pessoa(estado.eu), { id: '', nome: 'Em conjunto' }];
       html += '<div class="filtros">' + lista.map(function (p) {
         return '<button class="chip" data-acao="pessoa" data-id="' + p.id + '" aria-pressed="' + (escolhida === p.id) + '">' +
           (p.id ? ponto(p) : '') + esc(p.nome) + '</button>';
       }).join('') + '</div>';
     }
     if (estado.aba === 'inicio' && estado.dados.pessoas.length) {
-      var r = Calc.doMes(estado.dados, estado.mes, estado.pessoa);
+      var r = Calc.doMes(visao(), estado.mes, estado.pessoa);
       var renda = Calc.rendaTotal(estado.dados, estado.mes, estado.pessoa);
       html += '<div class="heroi"><small>' + (estado.pessoa ? 'Minha parte nos gastos do mês' : 'Gastos do mês em conjunto') + '</small><b>' + dinheiro(r.total) + '</b>' +
         '<small>de ' + dinheiro(renda) + ' de ganho líquido</small><small>Pago ' + dinheiro(r.pago) + ' · Falta ' + dinheiro(r.falta) + '</small></div>';
@@ -1530,7 +1607,7 @@ if (typeof module !== 'undefined') {
 
   function vencimentos() {
     var p = estado.pessoa;
-    var abertos = Calc.doMes(estado.dados, estado.mes, p).itens.filter(function (a) { return (p ? a.porPessoa[p].falta : a.falta) > 0; });
+    var abertos = Calc.doMes(visao(), estado.mes, p).itens.filter(function (a) { return (p ? a.porPessoa[p].falta : a.falta) > 0; });
     if (!abertos.length) return '<p class="nota">Nada em aberto neste mês.</p>';
     return '<div class="lista">' + abertos.slice(0, 4).map(function (a) {
       var x = a.despesa;
@@ -1542,7 +1619,7 @@ if (typeof module !== 'undefined') {
   }
 
   function telaInicio() {
-    var d = estado.dados;
+    var d = visao();
     if (!d.pessoas.length) {
       return vazio('pessoas', 'Comece cadastrando quem participa dos gastos e o ganho líquido mensal de cada um.',
         '<button class="btn forte" data-acao="novaPessoa">' + icone('mais') + 'Cadastrar pessoa</button>');
@@ -1587,7 +1664,7 @@ if (typeof module !== 'undefined') {
   }
 
   function grafico(meses) {
-    var d = estado.dados;
+    var d = visao();
     var quem = estado.pessoa ? [pessoa(estado.pessoa)] : estado.dados.pessoas;
     var colunas = meses.map(function (m) {
       var partes = quem.map(function (p) { return { p: p, v: Calc.doMes(d, m, p.id).total }; });
@@ -1633,7 +1710,7 @@ if (typeof module !== 'undefined') {
 
   function telaGastos() {
     var p = estado.pessoa;
-    var r = Calc.doMes(estado.dados, estado.mes, p);
+    var r = Calc.doMes(visao(), estado.mes, p);
     var itens = r.itens.filter(function (a) {
       var falta = p ? a.porPessoa[p].falta : a.falta;
       return estado.situacao === 'todos' || (estado.situacao === 'aberto' ? falta > 0 : falta === 0);
@@ -1729,7 +1806,7 @@ if (typeof module !== 'undefined') {
       '<div class="campo"><b>Mês do gasto</b>' + Seletores.mes('mes', v.mes) + '</div>' +
       '<div class="campo"><b>Vencimento</b>' + Seletores.data('vencimento', v.vencimento) + '</div>' +
       opcoes('De quem é o gasto', 'tipo', tipos, [v.tipo]) +
-      '<div data-se="individual">' + opcoes('Pessoa', 'pessoaId', opcoesPessoas(pessoas), [v.pessoaId || pessoas[0].id]) + '</div>' +
+      '<div data-se="individual">' + opcoes('Pessoa', 'pessoaId', opcoesPessoas(estado.eu ? [pessoa(estado.eu)] : pessoas), [estado.eu || v.pessoaId || pessoas[0].id]) + '</div>' +
       '<div data-se="conjunta">' + opcoes('Quem participa', 'participantes', opcoesPessoas(pessoas), participantes, true) + '</div>' +
       '<div data-se="conjunta">' + opcoes('Como dividir', 'divisao', [{ v: 'proporcional', r: 'Proporcional ao ganho' }, { v: 'manual', r: 'Definir divisão' }]
         .concat(v.divisao === 'igual' ? [{ v: 'igual', r: 'Partes iguais' }] : []), [v.divisao]) + '</div>' +
@@ -1781,7 +1858,12 @@ if (typeof module !== 'undefined') {
       f.onsubmit = function (e) {
         e.preventDefault();
         var d = ler();
-        enviar(id ? 'editarDespesa' : 'criarDespesa', d, 'Gasto salvo', function () { if (!id) { estado.mes = d.mes; desenhar(); } });
+        enviar(id ? 'editarDespesa' : 'criarDespesa', d, 'Gasto salvo', function () {
+          if (id) return;
+          estado.mes = d.mes;
+          if (estado.eu && d.tipo === 'individual') estado.pessoa = estado.eu;
+          desenhar();
+        });
       };
     });
   }
@@ -1844,7 +1926,7 @@ if (typeof module !== 'undefined') {
     var totais = [{ nome: 'Sua parte nos gastos do mês', valor: dinheiro(r.total) }, { nome: 'Já pago', valor: dinheiro(r.pago) }];
     if (guardar) totais.push({ nome: 'Guardar para os planos', valor: dinheiro(guardar) });
     totais.push({ nome: 'Total a pagar agora', valor: dinheiro(falta + guardar) });
-    return { pessoa: p, titulo: p.nome, subtitulo: 'Valores de ' + rotuloMes(mes) + (estado.escopo === 'individual' ? ' · gastos individuais' : estado.escopo === 'conjunta' ? ' · gastos em conjunto' : ' · individuais e em conjunto'), secoes: secoes, totais: totais, rodape: 'Gerado em ' + dataBr(hoje()) };
+    return { pessoa: p, titulo: p.nome, subtitulo: 'Valores de ' + rotuloMes(mes) + (estado.escopo === 'individual' ? ' · gastos individuais' : estado.escopo === 'conjunta' ? ' · gastos em conjunto' : estado.eu && pid !== estado.eu ? ' · gastos em conjunto' : ' · individuais e em conjunto'), secoes: secoes, totais: totais, rodape: 'Gerado em ' + dataBr(hoje()) };
   }
 
   function textoDocumento(doc) {
@@ -1871,7 +1953,9 @@ if (typeof module !== 'undefined') {
       estado.mesAcerto = anteriores.length ? anteriores[anteriores.length - 1] : meses[0];
     }
     var escolhaMes = '<div class="campo"><b>Mês</b>' + Seletores.lista('mesAcerto', estado.mesAcerto, meses.map(function (m) { return { v: m, r: rotuloMes(m) }; })) + '</div>';
-    var escolhaEscopo = '<div class="filtros">' + [['tudo', 'Tudo'], ['individual', 'Individuais'], ['conjunta', 'Em conjunto']].map(function (o) {
+    var outro = estado.eu && estado.pessoaAcerto !== estado.eu;
+    if (outro) estado.escopo = 'tudo';
+    var escolhaEscopo = outro ? '<p class="nota">Só aparecem os gastos em conjunto. Os individuais são visíveis apenas para a própria pessoa.</p>' : '<div class="filtros">' + [['tudo', 'Tudo'], ['individual', 'Individuais'], ['conjunta', 'Em conjunto']].map(function (o) {
       return '<button class="chip" data-acao="escopo" data-id="' + o[0] + '" aria-pressed="' + (estado.escopo === o[0]) + '">' + o[1] + '</button>';
     }).join('') + '</div>';
     documentoAtual = montarDocumento(estado.pessoaAcerto);
@@ -1886,7 +1970,7 @@ if (typeof module !== 'undefined') {
   }
 
   function telaPrevisao() {
-    var d = estado.dados;
+    var d = visao();
     if (!d.pessoas.length) return vazio('barras', 'Cadastre pessoas e gastos para ver a previsão.');
     var meses = [];
     for (var i = 0; i < 12; i++) meses.push(Calc.somarMeses(estado.mes, i));
@@ -2075,7 +2159,7 @@ if (typeof module !== 'undefined') {
         '<div class="lista">' + historico + '</div>' +
         '<div class="acoes" style="margin-top:12px"><button class="btn" data-acao="renomear" data-id="' + p.id + '">' + icone('lapis') + 'Renomear</button>' +
         '<button class="btn" data-acao="ativar" data-id="' + p.id + '">' + (p.ativo ? 'Desativar' : 'Reativar') + '</button>' +
-        '<button class="btn perigo" data-acao="excluirPessoa" data-id="' + p.id + '">' + icone('lixo') + 'Excluir</button></div>');
+        (estado.vinculadas.indexOf(p.id) >= 0 ? '' : '<button class="btn perigo" data-acao="excluirPessoa" data-id="' + p.id + '">' + icone('lixo') + 'Excluir</button>') + '</div>');
     }).join('');
     var sair = window.Transporte ? '<div><button class="btn" data-acao="sair">Sair da conta neste aparelho</button></div>' : '';
     return '<div>' + novo + '</div><div class="grade duas">' + cartas + '</div>' + sair;
@@ -2125,7 +2209,7 @@ if (typeof module !== 'undefined') {
       var a = ABAS.filter(function (x) { return x.id === id; })[0];
       return '<button class="' + classe + '" data-acao="aba" data-id="' + a.id + '"' + (estado.aba === a.id ? ' aria-current="page"' : '') + '>' + icone(a.icone) + '<span>' + a.nome + '</span></button>';
     };
-    el('nav').innerHTML = '<div class="logo">' + icone('carteira') + 'Planner</div>' + botaoAba('inicio', '') + botaoAba('gastos', '') +
+    el('nav').innerHTML = '<div class="logo">' + icone('carteira') + 'MyFinance</div>' + botaoAba('inicio', '') + botaoAba('gastos', '') +
       '<button class="novo" data-acao="novoGasto" aria-label="Novo gasto">' + icone('mais') + '</button>' +
       botaoAba('acertos', '') + botaoAba('previsao', 'so-largo') + botaoAba('planos', '') + botaoAba('pessoas', 'so-largo');
     document.body.dataset.aba = estado.aba;

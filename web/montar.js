@@ -20,7 +20,7 @@ function ehChaveDeServico(chave) {
 }
 config.url = String(config.url).replace(/\/(rest\/v1)?\/?$/, '');
 
-/* Ícone em PNG: carteira branca sobre verde. */
+/* Ícone em PNG: duas moedas entrelaçadas, uma para cada pessoa (grade de 112 unidades). */
 function png(lado) {
   const crcTabela = Array.from({ length: 256 }, (_, n) => {
     let c = n;
@@ -40,18 +40,26 @@ function png(lado) {
     saida.writeUInt32BE(crc(corpo), corpo.length + 4);
     return saida;
   };
-  const dentro = (x, y, x0, y0, x1, y1, r) => {
-    if (x < x0 || x > x1 || y < y0 || y > y1) return false;
-    const dx = x - Math.min(Math.max(x, x0 + r), x1 - r), dy = y - Math.min(Math.max(y, y0 + r), y1 - r);
-    return dx * dx + dy * dy <= r * r;
+  const curva = (p0, p1, p2, p3) => Array.from({ length: 25 }, (_, i) => {
+    const t = i / 24, u = 1 - t;
+    return [0, 1].map(k => u * u * u * p0[k] + 3 * u * u * t * p1[k] + 3 * u * t * t * p2[k] + t * t * t * p3[k]);
+  });
+  const tracos = [
+    [...curva([76, 47], [72, 43], [60, 44], [60, 50]), ...curva([60, 50], [60, 57], [76, 54], [76, 62]), ...curva([76, 62], [76, 68], [64, 69], [59, 65])],
+    [[68, 39], [68, 73]]
+  ];
+  const distancia = (x, y, [ax, ay], [bx, by]) => {
+    const dx = bx - ax, dy = by - ay;
+    const t = Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy) / (dx * dx + dy * dy || 1)));
+    return Math.hypot(x - ax - t * dx, y - ay - t * dy);
   };
-  const cor = (x, y) => {
+  const cor = (u, v) => {
+    const x = u * 112, y = v * 112;
     const verde = [22, 138, 67], branco = [255, 255, 255], claro = [203, 240, 215];
-    if (Math.hypot(x - 0.69, y - 0.575) < 0.035) return verde;
-    if (dentro(x, y, 0.56, 0.49, 0.82, 0.66, 0.05)) return claro;
-    if (dentro(x, y, 0.2, 0.35, 0.78, 0.76, 0.07)) return branco;
-    if (dentro(x, y, 0.24, 0.24, 0.68, 0.4, 0.05)) return claro;
-    return verde;
+    const direita = Math.hypot(x - 68, y - 56);
+    if (direita <= 24.5) return tracos.some(t => t.some((p, i) => i && distancia(x, y, t[i - 1], p) <= 2.5)) ? verde : claro;
+    if (direita <= 29.5) return verde;
+    return Math.hypot(x - 42, y - 56) <= 27 ? branco : verde;
   };
   const linhas = Buffer.alloc(lado * (lado * 3 + 1));
   for (let y = 0; y < lado; y++) {
@@ -76,10 +84,10 @@ const cabeca = `<head>
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-<meta name="apple-mobile-web-app-title" content="Planner">
+<meta name="apple-mobile-web-app-title" content="MyFinance">
 <meta name="theme-color" content="#168a43">
 <meta name="referrer" content="no-referrer">
-<title>Planner financeiro</title>
+<title>MyFinance</title>
 <link rel="apple-touch-icon" href="icone-180.png">
 <link rel="icon" href="icone-192.png">
 <link rel="manifest" href="manifest.webmanifest">
@@ -88,6 +96,21 @@ const cabeca = `<head>
 #login form { width: 100%; max-width: 360px; }
 #login img { align-self: center; border-radius: 18px; }
 #login h1 { text-align: center; font-size: 22px; }
+#abertura { position: fixed; inset: 0; z-index: 200; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; background: #168a43; color: #fff; animation: sumir .4s ease 1.7s forwards; }
+#abertura svg { width: min(70vw, 260px); overflow: visible; }
+#abertura b { font-size: 28px; opacity: 0; animation: surgir .4s ease 1.2s forwards; }
+#abertura .moeda-a { animation: cruzar-a 1.2s cubic-bezier(.6, 0, .3, 1) both; }
+#abertura .moeda-b { animation: cruzar-b 1.2s cubic-bezier(.6, 0, .3, 1) both; }
+#abertura .cifrao { opacity: 0; animation: surgir .3s ease 1.1s forwards; }
+@keyframes cruzar-a { 0% { transform: translate(70px, 0); opacity: 0; } 20% { opacity: 1; } 55% { transform: translate(13px, -24px); } 100% { transform: translate(0, 0); } }
+@keyframes cruzar-b { 0% { transform: translate(-70px, 0); opacity: 0; } 20% { opacity: 1; } 55% { transform: translate(-13px, 24px); } 100% { transform: translate(0, 0); } }
+@keyframes surgir { to { opacity: 1; } }
+@keyframes sumir { to { opacity: 0; visibility: hidden; } }
+@media (prefers-reduced-motion: reduce) {
+  #abertura { animation-delay: .5s; }
+  #abertura .moeda-a, #abertura .moeda-b { animation: none; }
+  #abertura b, #abertura .cifrao { animation: none; opacity: 1; }
+}
 </style>`;
 
 const scripts = '<script>window.CONFIG = ' + JSON.stringify(config).replace(/</g, '\\u003c') + ';</script>\n' +
@@ -114,7 +137,7 @@ self.addEventListener('fetch', e => {
 `;
 
 const manifesto = {
-  name: 'Planner financeiro', short_name: 'Planner', lang: 'pt-BR', start_url: './', scope: './', display: 'standalone',
+  name: 'MyFinance', short_name: 'MyFinance', lang: 'pt-BR', start_url: './', scope: './', display: 'standalone',
   background_color: '#f1f5f2', theme_color: '#168a43',
   icons: [192, 512].map(n => ({ src: `icone-${n}.png`, sizes: `${n}x${n}`, type: 'image/png' }))
 };

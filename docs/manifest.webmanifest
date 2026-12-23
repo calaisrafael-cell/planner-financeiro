@@ -1,6 +1,6 @@
 {
-  "name": "Planner financeiro",
-  "short_name": "Planner",
+  "name": "MyFinance",
+  "short_name": "MyFinance",
   "lang": "pt-BR",
   "start_url": "./",
   "scope": "./",

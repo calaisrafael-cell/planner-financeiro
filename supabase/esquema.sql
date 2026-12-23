@@ -1,4 +1,4 @@
--- Planner financeiro: tabelas e travas de acesso.
+-- MyFinance: tabelas e travas de acesso.
 -- Cole tudo no SQL Editor do Supabase e clique em Run. Pode rodar mais de uma vez.
 
 -- Somente quem estiver nesta lista acessa os dados.
@@ -43,6 +43,49 @@ create table if not exists public.aportes (
   ordem bigint generated always as identity
 );
 
+-- Cada login é ligado a uma pessoa, escolhida no primeiro acesso.
+alter table public.autorizados add column if not exists pessoa_id text unique;
+
+-- Rafael e Karol já vêm cadastrados.
+insert into public.pessoas (id, nome, cor, ativo)
+select 'p_mxz795zsvhnfkm', 'Rafael', '0', '1'
+where not exists (select 1 from public.pessoas where lower(nome) = 'rafael')
+on conflict (id) do nothing;
+insert into public.pessoas (id, nome, cor, ativo)
+select 'p_mxz7960912dvxh', 'Karol', '1', '1'
+where not exists (select 1 from public.pessoas where lower(nome) = 'karol')
+on conflict (id) do nothing;
+
+create or replace function public.eu() returns text
+language sql stable security definer set search_path = public as $$
+  select pessoa_id from public.autorizados where user_id = auth.uid();
+$$;
+
+create or replace function public.vinculadas() returns text[]
+language sql stable security definer set search_path = public as $$
+  select case when public.autorizado()
+    then array(select pessoa_id from public.autorizados where pessoa_id is not null)
+    else array[]::text[] end;
+$$;
+
+create or replace function public.escolher_pessoa(p text) returns void
+language plpgsql security definer set search_path = public as $$
+begin
+  if not public.autorizado() then
+    raise exception 'Este usuário não está autorizado.';
+  end if;
+  if not exists (select 1 from public.pessoas where id = p) then
+    raise exception 'Pessoa não encontrada.';
+  end if;
+  if exists (select 1 from public.autorizados where pessoa_id = p and user_id <> auth.uid()) then
+    raise exception 'Essa pessoa já foi escolhida no outro login.';
+  end if;
+  update public.autorizados set pessoa_id = p where user_id = auth.uid() and pessoa_id is null;
+end $$;
+
+revoke all on function public.eu(), public.vinculadas(), public.escolher_pessoa(text) from public, anon;
+grant execute on function public.eu(), public.vinculadas(), public.escolher_pessoa(text) to authenticated;
+
 do $$
 declare
   tabela text;
@@ -50,11 +93,42 @@ begin
   foreach tabela in array array['pessoas', 'rendas', 'despesas', 'pagamentos', 'planos', 'aportes'] loop
     execute format('alter table public.%I enable row level security', tabela);
     execute format('drop policy if exists somente_autorizados on public.%I', tabela);
-    execute format('create policy somente_autorizados on public.%I for all to authenticated using (public.autorizado()) with check (public.autorizado())', tabela);
     execute format('revoke all on public.%I from anon', tabela);
     execute format('grant select, insert, update, delete on public.%I to authenticated', tabela);
   end loop;
 end $$;
+
+-- Pessoas e ganhos são vistos pelos dois: a divisão proporcional precisa deles.
+create policy somente_autorizados on public.rendas for all to authenticated
+  using (public.autorizado()) with check (public.autorizado());
+
+drop policy if exists ver on public.pessoas;
+drop policy if exists criar on public.pessoas;
+drop policy if exists alterar on public.pessoas;
+drop policy if exists apagar on public.pessoas;
+create policy ver on public.pessoas for select to authenticated using (public.autorizado());
+create policy criar on public.pessoas for insert to authenticated with check (public.autorizado());
+create policy alterar on public.pessoas for update to authenticated using (public.autorizado()) with check (public.autorizado());
+create policy apagar on public.pessoas for delete to authenticated
+  using (public.autorizado() and not (id = any (public.vinculadas())));
+
+-- Gasto individual: só o dono. Gasto em conjunto: os dois.
+create policy somente_autorizados on public.despesas for all to authenticated
+  using (public.autorizado() and (tipo = 'conjunta' or "pessoaId" = public.eu()))
+  with check (public.autorizado() and (tipo = 'conjunta' or "pessoaId" = public.eu()));
+
+create policy somente_autorizados on public.pagamentos for all to authenticated
+  using (public.autorizado() and exists (select 1 from public.despesas d where d.id = "despesaId"))
+  with check (public.autorizado() and exists (select 1 from public.despesas d where d.id = "despesaId"));
+
+-- Plano de uma pessoa só é privado.
+create policy somente_autorizados on public.planos for all to authenticated
+  using (public.autorizado() and (jsonb_array_length(participantes::jsonb) > 1 or participantes::jsonb ? public.eu()))
+  with check (public.autorizado() and (jsonb_array_length(participantes::jsonb) > 1 or participantes::jsonb ? public.eu()));
+
+create policy somente_autorizados on public.aportes for all to authenticated
+  using (public.autorizado() and exists (select 1 from public.planos p where p.id = "planoId"))
+  with check (public.autorizado() and exists (select 1 from public.planos p where p.id = "planoId"));
 
 -- Grava todas as alterações de uma ação de uma vez: ou entra tudo, ou nada.
 create or replace function public.aplicar(operacoes jsonb) returns void

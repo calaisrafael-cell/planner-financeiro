@@ -23,7 +23,9 @@
           var corpo = null;
           try { corpo = t ? JSON.parse(t) : null; } catch (e) { corpo = null; }
           if (r.ok) return corpo;
-          var erro = new Error((corpo && (corpo.message || corpo.error_description || corpo.msg)) || 'Falha na comunicação com o banco (' + r.status + ').');
+          var mensagem = (corpo && (corpo.message || corpo.error_description || corpo.msg)) || 'Falha na comunicação com o banco (' + r.status + ').';
+          if (/row-level security/i.test(mensagem)) mensagem = 'Você não tem permissão para gravar isso.';
+          var erro = new Error(mensagem);
           erro.status = r.status;
           throw erro;
         });
@@ -88,16 +90,44 @@
     };
   }
 
+  function rpc(nome, corpo, tk) {
+    return pedir('/rest/v1/rpc/' + nome, { method: 'POST', body: JSON.stringify(corpo || {}) }, tk);
+  }
+
+  /* Banco ainda sem o SQL novo: segue sem separar por login. */
+  function identidade(tk) {
+    return Promise.all([rpc('eu', {}, tk), rpc('vinculadas', {}, tk)]).then(function (r) {
+      return { eu: r[0] || '', vinculadas: r[1] || [], escolher: !r[0] };
+    }, function (erro) {
+      if (erro.status === 404) return { eu: '', vinculadas: [], escolher: false };
+      throw erro;
+    });
+  }
+
   function api(acao, dados) {
     return token().then(function (tk) {
-      return carregarTudo(tk).then(function (tabelas) {
-        var banco = bancoComRegistro(tabelas);
+      return Promise.all([carregarTudo(tk), identidade(tk)]).then(function (lido) {
+        var banco = bancoComRegistro(lido[0]);
         var resultado = executarAcao(banco, acao, dados);
-        if (!banco.operacoes.length) return { dados: resultado, demo: false };
-        return pedir('/rest/v1/rpc/aplicar', { method: 'POST', body: JSON.stringify({ operacoes: banco.operacoes }) }, tk)
-          .then(function () { return { dados: resultado, demo: false }; });
+        var resposta = { dados: resultado, demo: false, eu: lido[1].eu, vinculadas: lido[1].vinculadas, escolher: lido[1].escolher };
+        if (!banco.operacoes.length) return resposta;
+        return rpc('aplicar', { operacoes: banco.operacoes }, tk).then(function () { return resposta; });
       });
     });
+  }
+
+  /* As duas moedas se cruzam enquanto os dados carregam. */
+  function abertura() {
+    if (document.getElementById('abertura')) return;
+    var tela = document.createElement('div');
+    tela.id = 'abertura';
+    tela.setAttribute('aria-hidden', 'true');
+    tela.innerHTML = '<svg viewBox="0 0 112 112"><g class="moeda-a"><circle cx="42" cy="56" r="27" fill="#fff"/></g>' +
+      '<g class="moeda-b"><circle cx="68" cy="56" r="27" fill="#cbf0d7" stroke="#168a43" stroke-width="5"/>' +
+      '<path class="cifrao" d="M76 47C72 43 60 44 60 50C60 57 76 54 76 62C76 68 64 69 59 65M68 39V73" fill="none" stroke="#168a43" stroke-width="5" stroke-linecap="round"/></g></svg>' +
+      '<b>MyFinance</b>';
+    document.body.appendChild(tela);
+    setTimeout(function () { tela.remove(); }, 2200);
   }
 
   var aoEntrar = null;
@@ -106,7 +136,7 @@
     if (document.getElementById('login')) return;
     var caixa = document.createElement('div');
     caixa.id = 'login';
-    caixa.innerHTML = '<form class="carta"><img src="icone-192.png" alt="" width="72" height="72"><h1>Planner</h1>' +
+    caixa.innerHTML = '<form class="carta"><img src="icone-192.png" alt="" width="72" height="72"><h1>MyFinance</h1>' +
       '<label class="campo">E-mail<input type="email" name="email" autocomplete="username" required></label>' +
       '<label class="campo">Senha<input type="password" name="senha" autocomplete="current-password" required></label>' +
       '<p class="erro" role="alert"></p><button type="submit" class="btn forte">Entrar</button></form>';
@@ -125,6 +155,7 @@
       pedir('/auth/v1/token?grant_type=password', { method: 'POST', body: JSON.stringify({ email: form.email.value.trim(), password: form.senha.value }) })
         .then(function (r) {
           receber(r);
+          abertura();
           caixa.remove();
           if (aoEntrar) aoEntrar();
         })
@@ -137,9 +168,12 @@
 
   window.Transporte = {
     api: api,
+    escolher: function (id) {
+      return token().then(function (tk) { return rpc('escolher_pessoa', { p: id }, tk); });
+    },
     iniciar: function (carregar) {
       aoEntrar = carregar;
-      if (sessao && cfg.url) carregar();
+      if (sessao && cfg.url) { abertura(); carregar(); }
       else telaLogin();
     },
     sair: function () {

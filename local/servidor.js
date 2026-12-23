@@ -59,7 +59,7 @@ function pagina() {
   const ler = nome => fs.readFileSync(path.join(raiz, 'src', nome + '.html'), 'utf8');
   return ler('Index')
     .replace(/<\?!=\s*incluir\('(\w+)'\);?\s*\?>/g, (_, nome) => ler(nome))
-    .replace('<head>', '<head><meta name="viewport" content="width=device-width, initial-scale=1"><title>Planner financeiro</title>');
+    .replace('<head>', '<head><meta name="viewport" content="width=device-width, initial-scale=1"><title>MyFinance</title>');
 }
 
 function responder(res, status, tipo, corpo) {
@@ -70,6 +70,9 @@ function responder(res, status, tipo, corpo) {
 fs.mkdirSync(path.join(raiz, 'dados'), { recursive: true });
 const banco = abrirBanco(path.join(raiz, 'dados', demo ? 'exemplo.db' : 'planner.db'));
 if (demo && banco.listar('pessoas').length === 0) exemplo(banco, executar);
+if (!demo && banco.listar('pessoas').length === 0) {
+  for (const nome of ['Rafael', 'Karol']) executar(banco, 'salvarPessoa', { nome });
+}
 
 http.createServer((req, res) => {
   const host = String(req.headers.host || '').split(':')[0];
@@ -95,5 +98,5 @@ http.createServer((req, res) => {
   }
   responder(res, 404, 'text/plain', 'Não encontrado');
 }).listen(porta, '127.0.0.1', () => {
-  console.log(`Planner financeiro em http://localhost:${porta}${demo ? ' (dados de exemplo)' : ''}`);
+  console.log(`MyFinance em http://localhost:${porta}${demo ? ' (dados de exemplo)' : ''}`);
 });

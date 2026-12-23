@@ -24,7 +24,7 @@ function configurar() {
 
 function doGet() {
   return HtmlService.createTemplateFromFile('Index').evaluate()
-    .setTitle('Planner financeiro')
+    .setTitle('MyFinance')
     .addMetaTag('viewport', 'width=device-width, initial-scale=1');
 }
 

@@ -51,7 +51,7 @@
     'Compras': ['sacola', '#4a5a70'], 'Casa e móveis': ['sofa', '#8a5a2b'], 'Pets': ['pata', '#a97a0a'], 'Dívidas': ['recibo', '#a61e4d'], 'Outros': ['carteira', '#64748b']
   };
 
-  var estado = { dados: null, aba: 'inicio', mes: '', pessoa: '', pessoaAcerto: '', situacao: 'todos', comPlanos: true, mesAcerto: '', escopo: 'tudo', demo: false, carregadoEm: 0 };
+  var estado = { dados: null, aba: 'inicio', mes: '', pessoa: '', pessoaAcerto: '', situacao: 'todos', comPlanos: true, mesAcerto: '', escopo: 'tudo', demo: false, carregadoEm: 0, eu: '', vinculadas: [] };
   var documentoAtual = null;
 
   function el(id) { return document.getElementById(id); }
@@ -122,11 +122,16 @@
     chamar(acao, dados).then(function (r) {
       estado.dados = r.dados;
       estado.demo = r.demo;
+      var novo = r.eu && r.eu !== estado.eu;
+      estado.eu = r.eu || '';
+      estado.vinculadas = r.vinculadas || [];
+      if (novo) estado.pessoa = estado.pessoaAcerto = estado.eu;
       estado.carregadoEm = Date.now();
       if (mensagem) avisar(mensagem);
       if (acao !== 'carregar') fechar();
       desenhar();
       if (depois) depois();
+      if (r.escolher) escolherQuem();
     }).catch(function (e) {
       var texto = e && e.message ? e.message.replace(/^Error: /, '') : 'Não foi possível concluir. Verifique a conexão.';
       var campo = document.querySelector('#modal .erro');
@@ -137,6 +142,27 @@
       ocupado = false;
       document.body.classList.remove('ocupado');
     });
+  }
+
+  function escolherQuem() {
+    abrir('Quem é você?', '<p class="nota">A escolha vale para este login. Os gastos individuais de cada um ficam visíveis só para a própria pessoa.</p><p class="erro"></p><div class="acoes">' +
+      estado.dados.pessoas.map(function (p) { return '<button class="btn forte" data-eu="' + p.id + '">' + esc(p.nome) + '</button>'; }).join('') + '</div>', function (m) {
+      m.querySelectorAll('[data-eu]').forEach(function (b) {
+        b.onclick = function () {
+          window.Transporte.escolher(b.dataset.eu).then(function () { fechar(); enviar('carregar'); }, function (e) { m.querySelector('.erro').textContent = e.message; });
+        };
+      });
+    });
+  }
+
+  /* Na visão "Em conjunto" de quem está logado, gastos e planos individuais ficam de fora. */
+  function visao() {
+    if (!estado.eu || estado.pessoa) return estado.dados;
+    var copia = {};
+    Object.keys(estado.dados).forEach(function (k) { copia[k] = estado.dados[k]; });
+    copia.despesas = estado.dados.despesas.filter(function (x) { return x.tipo === 'conjunta'; });
+    copia.planos = estado.dados.planos.filter(function (x) { return x.participantes.length > 1; });
+    return copia;
   }
 
   function fechar() {
@@ -266,7 +292,8 @@
       return '<button class="btn icone so-movel" data-acao="aba" data-id="' + id + '" aria-label="' + nome + '" title="' + nome + '"' +
         (estado.aba === id ? ' aria-current="page"' : '') + '>' + icone(desenho) + '</button>';
     };
-    var html = '<div class="linha"><h1>' + aba.nome + (estado.demo ? ' <span class="selo">Dados de exemplo</span>' : '') + '</h1><div class="atalhos">' +
+    var titulo = estado.eu && estado.aba === 'inicio' ? 'Olá, ' + esc(pessoa(estado.eu).nome) + '!' : aba.nome;
+    var html = '<div class="linha"><h1>' + titulo + (estado.demo ? ' <span class="selo">Dados de exemplo</span>' : '') + '</h1><div class="atalhos">' +
       atalho('previsao', 'Previsão', 'barras') + atalho('pessoas', 'Pessoas', 'pessoas') + botaoTema() + '</div></div>';
     if (comMes) {
       var nomeDe = function (n) { return rotuloMes(Calc.somarMeses(estado.mes, n)).split(' ')[0]; };
@@ -278,13 +305,14 @@
       var escolhida = acerto ? estado.pessoaAcerto : estado.pessoa;
       var lista = acerto ? [] : [{ id: '', nome: 'Em conjunto' }];
       lista = lista.concat(ativas());
+      if (estado.eu && !acerto) lista = [pessoa(estado.eu), { id: '', nome: 'Em conjunto' }];
       html += '<div class="filtros">' + lista.map(function (p) {
         return '<button class="chip" data-acao="pessoa" data-id="' + p.id + '" aria-pressed="' + (escolhida === p.id) + '">' +
           (p.id ? ponto(p) : '') + esc(p.nome) + '</button>';
       }).join('') + '</div>';
     }
     if (estado.aba === 'inicio' && estado.dados.pessoas.length) {
-      var r = Calc.doMes(estado.dados, estado.mes, estado.pessoa);
+      var r = Calc.doMes(visao(), estado.mes, estado.pessoa);
       var renda = Calc.rendaTotal(estado.dados, estado.mes, estado.pessoa);
       html += '<div class="heroi"><small>' + (estado.pessoa ? 'Minha parte nos gastos do mês' : 'Gastos do mês em conjunto') + '</small><b>' + dinheiro(r.total) + '</b>' +
         '<small>de ' + dinheiro(renda) + ' de ganho líquido</small><small>Pago ' + dinheiro(r.pago) + ' · Falta ' + dinheiro(r.falta) + '</small></div>';
@@ -294,7 +322,7 @@
 
   function vencimentos() {
     var p = estado.pessoa;
-    var abertos = Calc.doMes(estado.dados, estado.mes, p).itens.filter(function (a) { return (p ? a.porPessoa[p].falta : a.falta) > 0; });
+    var abertos = Calc.doMes(visao(), estado.mes, p).itens.filter(function (a) { return (p ? a.porPessoa[p].falta : a.falta) > 0; });
     if (!abertos.length) return '<p class="nota">Nada em aberto neste mês.</p>';
     return '<div class="lista">' + abertos.slice(0, 4).map(function (a) {
       var x = a.despesa;
@@ -306,7 +334,7 @@
   }
 
   function telaInicio() {
-    var d = estado.dados;
+    var d = visao();
     if (!d.pessoas.length) {
       return vazio('pessoas', 'Comece cadastrando quem participa dos gastos e o ganho líquido mensal de cada um.',
         '<button class="btn forte" data-acao="novaPessoa">' + icone('mais') + 'Cadastrar pessoa</button>');
@@ -351,7 +379,7 @@
   }
 
   function grafico(meses) {
-    var d = estado.dados;
+    var d = visao();
     var quem = estado.pessoa ? [pessoa(estado.pessoa)] : estado.dados.pessoas;
     var colunas = meses.map(function (m) {
       var partes = quem.map(function (p) { return { p: p, v: Calc.doMes(d, m, p.id).total }; });
@@ -397,7 +425,7 @@
 
   function telaGastos() {
     var p = estado.pessoa;
-    var r = Calc.doMes(estado.dados, estado.mes, p);
+    var r = Calc.doMes(visao(), estado.mes, p);
     var itens = r.itens.filter(function (a) {
       var falta = p ? a.porPessoa[p].falta : a.falta;
       return estado.situacao === 'todos' || (estado.situacao === 'aberto' ? falta > 0 : falta === 0);
@@ -493,7 +521,7 @@
       '<div class="campo"><b>Mês do gasto</b>' + Seletores.mes('mes', v.mes) + '</div>' +
       '<div class="campo"><b>Vencimento</b>' + Seletores.data('vencimento', v.vencimento) + '</div>' +
       opcoes('De quem é o gasto', 'tipo', tipos, [v.tipo]) +
-      '<div data-se="individual">' + opcoes('Pessoa', 'pessoaId', opcoesPessoas(pessoas), [v.pessoaId || pessoas[0].id]) + '</div>' +
+      '<div data-se="individual">' + opcoes('Pessoa', 'pessoaId', opcoesPessoas(estado.eu ? [pessoa(estado.eu)] : pessoas), [estado.eu || v.pessoaId || pessoas[0].id]) + '</div>' +
       '<div data-se="conjunta">' + opcoes('Quem participa', 'participantes', opcoesPessoas(pessoas), participantes, true) + '</div>' +
       '<div data-se="conjunta">' + opcoes('Como dividir', 'divisao', [{ v: 'proporcional', r: 'Proporcional ao ganho' }, { v: 'manual', r: 'Definir divisão' }]
         .concat(v.divisao === 'igual' ? [{ v: 'igual', r: 'Partes iguais' }] : []), [v.divisao]) + '</div>' +
@@ -545,7 +573,12 @@
       f.onsubmit = function (e) {
         e.preventDefault();
         var d = ler();
-        enviar(id ? 'editarDespesa' : 'criarDespesa', d, 'Gasto salvo', function () { if (!id) { estado.mes = d.mes; desenhar(); } });
+        enviar(id ? 'editarDespesa' : 'criarDespesa', d, 'Gasto salvo', function () {
+          if (id) return;
+          estado.mes = d.mes;
+          if (estado.eu && d.tipo === 'individual') estado.pessoa = estado.eu;
+          desenhar();
+        });
       };
     });
   }
@@ -608,7 +641,7 @@
     var totais = [{ nome: 'Sua parte nos gastos do mês', valor: dinheiro(r.total) }, { nome: 'Já pago', valor: dinheiro(r.pago) }];
     if (guardar) totais.push({ nome: 'Guardar para os planos', valor: dinheiro(guardar) });
     totais.push({ nome: 'Total a pagar agora', valor: dinheiro(falta + guardar) });
-    return { pessoa: p, titulo: p.nome, subtitulo: 'Valores de ' + rotuloMes(mes) + (estado.escopo === 'individual' ? ' · gastos individuais' : estado.escopo === 'conjunta' ? ' · gastos em conjunto' : ' · individuais e em conjunto'), secoes: secoes, totais: totais, rodape: 'Gerado em ' + dataBr(hoje()) };
+    return { pessoa: p, titulo: p.nome, subtitulo: 'Valores de ' + rotuloMes(mes) + (estado.escopo === 'individual' ? ' · gastos individuais' : estado.escopo === 'conjunta' ? ' · gastos em conjunto' : estado.eu && pid !== estado.eu ? ' · gastos em conjunto' : ' · individuais e em conjunto'), secoes: secoes, totais: totais, rodape: 'Gerado em ' + dataBr(hoje()) };
   }
 
   function textoDocumento(doc) {
@@ -635,7 +668,9 @@
       estado.mesAcerto = anteriores.length ? anteriores[anteriores.length - 1] : meses[0];
     }
     var escolhaMes = '<div class="campo"><b>Mês</b>' + Seletores.lista('mesAcerto', estado.mesAcerto, meses.map(function (m) { return { v: m, r: rotuloMes(m) }; })) + '</div>';
-    var escolhaEscopo = '<div class="filtros">' + [['tudo', 'Tudo'], ['individual', 'Individuais'], ['conjunta', 'Em conjunto']].map(function (o) {
+    var outro = estado.eu && estado.pessoaAcerto !== estado.eu;
+    if (outro) estado.escopo = 'tudo';
+    var escolhaEscopo = outro ? '<p class="nota">Só aparecem os gastos em conjunto. Os individuais são visíveis apenas para a própria pessoa.</p>' : '<div class="filtros">' + [['tudo', 'Tudo'], ['individual', 'Individuais'], ['conjunta', 'Em conjunto']].map(function (o) {
       return '<button class="chip" data-acao="escopo" data-id="' + o[0] + '" aria-pressed="' + (estado.escopo === o[0]) + '">' + o[1] + '</button>';
     }).join('') + '</div>';
     documentoAtual = montarDocumento(estado.pessoaAcerto);
@@ -650,7 +685,7 @@
   }
 
   function telaPrevisao() {
-    var d = estado.dados;
+    var d = visao();
     if (!d.pessoas.length) return vazio('barras', 'Cadastre pessoas e gastos para ver a previsão.');
     var meses = [];
     for (var i = 0; i < 12; i++) meses.push(Calc.somarMeses(estado.mes, i));
@@ -839,7 +874,7 @@
         '<div class="lista">' + historico + '</div>' +
         '<div class="acoes" style="margin-top:12px"><button class="btn" data-acao="renomear" data-id="' + p.id + '">' + icone('lapis') + 'Renomear</button>' +
         '<button class="btn" data-acao="ativar" data-id="' + p.id + '">' + (p.ativo ? 'Desativar' : 'Reativar') + '</button>' +
-        '<button class="btn perigo" data-acao="excluirPessoa" data-id="' + p.id + '">' + icone('lixo') + 'Excluir</button></div>');
+        (estado.vinculadas.indexOf(p.id) >= 0 ? '' : '<button class="btn perigo" data-acao="excluirPessoa" data-id="' + p.id + '">' + icone('lixo') + 'Excluir</button>') + '</div>');
     }).join('');
     var sair = window.Transporte ? '<div><button class="btn" data-acao="sair">Sair da conta neste aparelho</button></div>' : '';
     return '<div>' + novo + '</div><div class="grade duas">' + cartas + '</div>' + sair;
@@ -889,7 +924,7 @@
       var a = ABAS.filter(function (x) { return x.id === id; })[0];
       return '<button class="' + classe + '" data-acao="aba" data-id="' + a.id + '"' + (estado.aba === a.id ? ' aria-current="page"' : '') + '>' + icone(a.icone) + '<span>' + a.nome + '</span></button>';
     };
-    el('nav').innerHTML = '<div class="logo">' + icone('carteira') + 'Planner</div>' + botaoAba('inicio', '') + botaoAba('gastos', '') +
+    el('nav').innerHTML = '<div class="logo">' + icone('carteira') + 'MyFinance</div>' + botaoAba('inicio', '') + botaoAba('gastos', '') +
       '<button class="novo" data-acao="novoGasto" aria-label="Novo gasto">' + icone('mais') + '</button>' +
       botaoAba('acertos', '') + botaoAba('previsao', 'so-largo') + botaoAba('planos', '') + botaoAba('pessoas', 'so-largo');
     document.body.dataset.aba = estado.aba;

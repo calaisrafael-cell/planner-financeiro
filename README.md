@@ -1,4 +1,4 @@
-# Planner financeiro
+# MyFinance
 
 Gestão de gastos individuais e conjuntos, com divisão proporcional ao ganho líquido,
 controle do que já foi pago, resumo por pessoa em PDF ou imagem, previsão e planos.
@@ -22,6 +22,11 @@ Os dados lançados no computador não vão para a planilha do Google.
 2. Em Authentication, crie os usuários, desative novos cadastros e libere o acesso:
 
        insert into public.autorizados (user_id) select id from auth.users on conflict do nothing;
+
+No primeiro acesso, cada login escolhe se é Rafael ou Karol. Gastos e planos individuais só aparecem
+   para o dono (travado no banco). Ganhos e gastos em conjunto aparecem para os dois. Quem administra
+   o projeto no Supabase continua vendo todas as tabelas pelo painel. A versão do Apps Script não
+   faz essa separação. Ao mudar o `esquema.sql`, rode o arquivo de novo.
 
 3. Preencha `web/config.json` com o Project URL e a chave publishable (ou anon).
    Nunca use a chave secret ou service_role.
